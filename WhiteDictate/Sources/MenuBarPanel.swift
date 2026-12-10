@@ -1,0 +1,106 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class MenuBarPanelController: NSObject, NSMenuDelegate {
+    private let menu = NSMenu()
+    private let menuItem = NSMenuItem()
+    private var hostingView: NSHostingView<MenuBarContentView>?
+
+    private let settingsStore: SettingsStore
+    private let historyStore: HistoryStore
+    private let hotkeyManager: HotkeyManager
+    private let coordinator: DictationCoordinator
+    private let updateManager: UpdateManager
+    private let onOpenSettings: (Int) -> Void
+    private let onQuit: () -> Void
+
+    init(
+        settingsStore: SettingsStore,
+        historyStore: HistoryStore,
+        hotkeyManager: HotkeyManager,
+        coordinator: DictationCoordinator,
+        updateManager: UpdateManager,
+        onOpenSettings: @escaping (Int) -> Void,
+        onQuit: @escaping () -> Void
+    ) {
+        self.settingsStore = settingsStore
+        self.historyStore = historyStore
+        self.hotkeyManager = hotkeyManager
+        self.coordinator = coordinator
+        self.updateManager = updateManager
+        self.onOpenSettings = onOpenSettings
+        self.onQuit = onQuit
+        super.init()
+
+        menu.delegate = self
+        menu.autoenablesItems = false
+        setupContentView()
+        menu.addItem(menuItem)
+    }
+
+    func attach(to statusItem: NSStatusItem) {
+        statusItem.menu = menu
+        updateAppearance()
+    }
+
+    func updateAppearance() {
+        menu.appearance = settingsStore.settings.theme.nsAppearance
+    }
+
+    func close() {
+        menu.cancelTracking()
+    }
+
+    private func setupContentView() {
+        let rootView = MenuBarContentView(
+            settingsStore: settingsStore,
+            historyStore: historyStore,
+            hotkeyManager: hotkeyManager,
+            coordinator: coordinator,
+            updateManager: updateManager,
+            onDictate: { [weak self] in
+                self?.close()
+                self?.coordinator.toggleOrStartManual()
+            },
+            onNotetaker: { [weak self] in
+                self?.close()
+                self?.coordinator.toggleOrStartNotetaker()
+            },
+            onOpenSettings: { [weak self] tab in
+                self?.close()
+                self?.onOpenSettings(tab)
+            },
+            onQuit: { [weak self] in
+                self?.close()
+                self?.onQuit()
+            },
+            onSizeChanged: { [weak self] newSize in
+                self?.updateMenuViewSize(newSize)
+            }
+        )
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.frame = NSRect(x: 0, y: 0, width: 376, height: 260)
+        self.hostingView = hosting
+        self.menuItem.view = hosting
+        self.menuItem.isEnabled = true
+    }
+
+    private func updateMenuViewSize(_ size: CGSize) {
+        guard size.width > 10, size.height > 10, let hostingView else { return }
+        let target = NSSize(width: 376, height: ceil(size.height))
+        if hostingView.frame.size != target {
+            hostingView.frame = NSRect(origin: .zero, size: target)
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        hotkeyManager.refreshTrustStatus()
+        updateAppearance()
+        if let hostingView {
+            let fitting = hostingView.fittingSize
+            let target = NSSize(width: 376, height: max(180, ceil(fitting.height)))
+            hostingView.frame = NSRect(origin: .zero, size: target)
+        }
+    }
+}

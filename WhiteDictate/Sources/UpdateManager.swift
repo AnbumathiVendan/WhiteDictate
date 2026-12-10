@@ -1,0 +1,350 @@
+import AppKit
+import CommonCrypto
+import Foundation
+
+struct ReleaseUpdateInfo: Equatable {
+    let tagName: String
+    let version: String
+    let releaseNotes: String
+    let htmlURL: URL
+    let zipDownloadURL: URL
+    let sha256DownloadURL: URL?
+}
+
+enum UpdateStatus: Equatable {
+    case idle
+    case checking
+    case upToDate
+    case available(ReleaseUpdateInfo)
+    case downloading(Double, ReleaseUpdateInfo)
+    case installing(ReleaseUpdateInfo)
+    case error(String)
+}
+
+@MainActor
+final class UpdateManager: NSObject, ObservableObject {
+    static let githubOwner = "AnbumathiVendan"
+    static let githubRepo = "WhiteDictate"
+    private static let lastVersionDefaultsKey = "WhiteDictateLastLaunchedVersion"
+
+    @Published private(set) var status: UpdateStatus = .idle
+    @Published private(set) var lastCheckedDate: Date?
+
+    private let settingsStore: SettingsStore
+    private let canApplyUpdateNow: () -> Bool
+    private var activeTask: Task<Void, Never>?
+
+    var currentVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+    }
+
+    init(settingsStore: SettingsStore, canApplyUpdateNow: @escaping () -> Bool) {
+        self.settingsStore = settingsStore
+        self.canApplyUpdateNow = canApplyUpdateNow
+        super.init()
+    }
+
+    /// Returns true once after the running app version increased compared to the previous launch.
+    func consumeDidJustUpdateFlag() -> Bool {
+        let prev = UserDefaults.standard.string(forKey: Self.lastVersionDefaultsKey)
+        let current = currentVersion
+        UserDefaults.standard.set(current, forKey: Self.lastVersionDefaultsKey)
+        guard let prev, !prev.isEmpty else { return false }
+        return Self.compareVersions(current, prev) == .orderedDescending
+    }
+
+    func checkForUpdates(userInitiated: Bool) {
+        if case .checking = status { return }
+        if case .downloading = status { return }
+        if case .installing = status { return }
+
+        status = .checking
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let latest = try await self.fetchLatestRelease()
+                self.lastCheckedDate = Date()
+
+                if Self.compareVersions(latest.version, self.currentVersion) == .orderedDescending {
+                    self.status = .available(latest)
+                    if self.settingsStore.settings.autoUpdateEnabled {
+                        await self.downloadAndInstall(latest, userInitiated: userInitiated)
+                    }
+                } else {
+                    self.status = .upToDate
+                }
+            } catch {
+                if userInitiated {
+                    self.status = .error(error.localizedDescription)
+                } else {
+                    // Do not disturb users on silent background launch checks (e.g. offline or pre-first-release 404)
+                    self.status = .idle
+                }
+            }
+        }
+    }
+
+    func installAvailableUpdate() {
+        guard case .available(let info) = status else { return }
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            await self?.downloadAndInstall(info, userInitiated: true)
+        }
+    }
+
+    // MARK: - GitHub Releases API
+
+    private func fetchLatestRelease() async throws -> ReleaseUpdateInfo {
+        let apiURLString = "https://api.github.com/repos/\(Self.githubOwner)/\(Self.githubRepo)/releases/latest"
+        guard let url = URL(string: apiURLString) else {
+            throw NSError(domain: "WhiteDictate.Updater", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid GitHub release URL."])
+        }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("WhiteDictate/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse {
+            if http.statusCode == 404 {
+                throw NSError(domain: "WhiteDictate.Updater", code: 404, userInfo: [
+                    NSLocalizedDescriptionKey: "No published GitHub Releases found yet for \(Self.githubOwner)/\(Self.githubRepo)."
+                ])
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw NSError(domain: "WhiteDictate.Updater", code: http.statusCode, userInfo: [
+                    NSLocalizedDescriptionKey: "GitHub API returned HTTP \(http.statusCode)."
+                ])
+            }
+        }
+
+        struct GHRelease: Decodable {
+            struct GHAsset: Decodable {
+                let name: String
+                let browser_download_url: String
+            }
+            let tag_name: String
+            let body: String?
+            let html_url: String
+            let assets: [GHAsset]
+        }
+
+        let rel = try JSONDecoder().decode(GHRelease.self, from: data)
+        let normalizedVer = Self.normalizeVersion(rel.tag_name)
+        guard let zipAsset = rel.assets.first(where: { $0.name.lowercased().hasSuffix(".zip") }),
+              let zipURL = URL(string: zipAsset.browser_download_url),
+              let htmlURL = URL(string: rel.html_url) else {
+            throw NSError(domain: "WhiteDictate.Updater", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Release \(rel.tag_name) does not contain a .zip app archive."
+            ])
+        }
+
+        let shaURL = rel.assets
+            .first(where: { $0.name.lowercased() == "\(zipAsset.name.lowercased()).sha256" || $0.name.lowercased().hasSuffix(".sha256") })
+            .flatMap { URL(string: $0.browser_download_url) }
+
+        return ReleaseUpdateInfo(
+            tagName: rel.tag_name,
+            version: normalizedVer,
+            releaseNotes: (rel.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            htmlURL: htmlURL,
+            zipDownloadURL: zipURL,
+            sha256DownloadURL: shaURL
+        )
+    }
+
+    // MARK: - Download, Verify & Atomic Replace
+
+    private func downloadAndInstall(_ info: ReleaseUpdateInfo, userInitiated: Bool) async {
+        do {
+            status = .downloading(0.08, info)
+
+            let workDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("WhiteDictateUpdate-\(info.version)-\(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+
+            let zipFile = workDir.appendingPathComponent("WhiteDictate.zip")
+            var zipReq = URLRequest(url: info.zipDownloadURL)
+            zipReq.timeoutInterval = 120
+            let (tmpZip, zipResp) = try await URLSession.shared.download(for: zipReq)
+            if let http = zipResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NSError(domain: "WhiteDictate.Updater", code: http.statusCode, userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to download update (HTTP \(http.statusCode))."
+                ])
+            }
+            try FileManager.default.moveItem(at: tmpZip, to: zipFile)
+            status = .downloading(0.62, info)
+
+            // Verify SHA-256 checksum if published alongside release
+            if let shaURL = info.sha256DownloadURL {
+                let (shaData, shaResp) = try await URLSession.shared.data(from: shaURL)
+                if let http = shaResp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let expected = String(data: shaData, encoding: .utf8)?
+                    .split(whereSeparator: { $0.isWhitespace })
+                    .first
+                    .map({ String($0).lowercased() }),
+                   expected.count == 64 {
+                    let actual = try Self.sha256Hex(of: zipFile)
+                    guard actual == expected else {
+                        try? FileManager.default.removeItem(at: workDir)
+                        throw NSError(domain: "WhiteDictate.Updater", code: 3, userInfo: [
+                            NSLocalizedDescriptionKey: "Checksum verification failed for downloaded update."
+                        ])
+                    }
+                }
+            }
+            status = .downloading(0.80, info)
+
+            let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
+            try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+            try Self.runProcess(executable: "/usr/bin/ditto", arguments: ["-xk", zipFile.path, extractDir.path])
+
+            guard let newAppURL = Self.locateAppBundle(inside: extractDir),
+                  FileManager.default.isExecutableFile(atPath: newAppURL.appendingPathComponent("Contents/MacOS/WhiteDictate").path) else {
+                try? FileManager.default.removeItem(at: workDir)
+                throw NSError(domain: "WhiteDictate.Updater", code: 4, userInfo: [
+                    NSLocalizedDescriptionKey: "Downloaded archive did not contain a valid WhiteDictate.app bundle."
+                ])
+            }
+
+            // Wait cleanly if user is actively dictating or recording a note
+            while !canApplyUpdateNow() {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+
+            status = .installing(info)
+
+            let targetBundleURL: URL = {
+                let current = Bundle.main.bundleURL
+                if current.pathExtension.lowercased() == "app" {
+                    return current
+                }
+                return URL(fileURLWithPath: "/Applications/WhiteDictate.app")
+            }()
+
+            try launchSelfReplaceScript(stagedApp: newAppURL, targetApp: targetBundleURL, workDir: workDir)
+            NSApp.terminate(nil)
+        } catch {
+            if userInitiated {
+                status = .error(error.localizedDescription)
+            } else {
+                status = .available(info)
+            }
+        }
+    }
+
+    private func launchSelfReplaceScript(stagedApp: URL, targetApp: URL, workDir: URL) throws {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let scriptURL = workDir.appendingPathComponent("apply_update.sh")
+        let script = """
+        #!/bin/sh
+        set -eu
+        PID=\(pid)
+        TARGET="\(Self.shellEscape(targetApp.path))"
+        STAGED="\(Self.shellEscape(stagedApp.path))"
+        WORKDIR="\(Self.shellEscape(workDir.path))"
+
+        i=0
+        while kill -0 "$PID" 2>/dev/null; do
+          i=$((i + 1))
+          if [ "$i" -gt 60 ]; then
+            break
+          fi
+          sleep 0.25
+        done
+
+        BACKUP="${TARGET}.bak.$$"
+        rm -rf "$BACKUP"
+        if [ -e "$TARGET" ]; then
+          mv "$TARGET" "$BACKUP"
+        fi
+
+        if /usr/bin/ditto "$STAGED" "$TARGET"; then
+          rm -rf "$BACKUP"
+        else
+          if [ -e "$BACKUP" ]; then
+            mv "$BACKUP" "$TARGET"
+          fi
+          exit 1
+        fi
+
+        /usr/bin/xattr -cr "$TARGET" 2>/dev/null || true
+        /usr/bin/open -n "$TARGET"
+        rm -rf "$WORKDIR"
+        """
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [scriptURL.path]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+    }
+
+    // MARK: - Helpers
+
+    private nonisolated static func shellEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "$", with: "\\$")
+            .replacingOccurrences(of: "`", with: "\\`")
+    }
+
+    private nonisolated static func runProcess(executable: String, arguments: [String]) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        try proc.run()
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 {
+            throw NSError(domain: "WhiteDictate.Updater", code: Int(proc.terminationStatus), userInfo: [
+                NSLocalizedDescriptionKey: "Helper command \(executable) failed (\(proc.terminationStatus))."
+            ])
+        }
+    }
+
+    private nonisolated static func locateAppBundle(inside dir: URL) -> URL? {
+        let direct = dir.appendingPathComponent("WhiteDictate.app")
+        if FileManager.default.fileExists(atPath: direct.path) {
+            return direct
+        }
+        guard let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+            return nil
+        }
+        return items.first(where: { $0.pathExtension.lowercased() == "app" })
+    }
+
+    private nonisolated static func sha256Hex(of fileURL: URL) throws -> String {
+        let data = try Data(contentsOf: fileURL)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes { buf in
+            _ = CC_SHA256(buf.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func normalizeVersion(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("v") {
+            return String(trimmed.dropFirst())
+        }
+        return trimmed
+    }
+
+    static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
+        let pa = normalizeVersion(a).split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        let pb = normalizeVersion(b).split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        let count = max(pa.count, pb.count)
+        for i in 0..<count {
+            let va = i < pa.count ? pa[i] : 0
+            let vb = i < pb.count ? pb[i] : 0
+            if va < vb { return .orderedAscending }
+            if va > vb { return .orderedDescending }
+        }
+        return .orderedSame
+    }
+}

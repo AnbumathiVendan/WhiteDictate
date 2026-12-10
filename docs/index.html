@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WhiteDictate — Private On-Device macOS Voice Dictation</title>
+  <meta name="description" content="Fast, private macOS voice dictation powered by Parakeet 0.6B with Apple Metal, AI post-processing, and Markdown Notetaker." />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="aurora" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+  </div>
+
+  <header class="nav-wrap">
+    <nav class="nav">
+      <a class="brand" href="#">
+        <img src="assets/icon.png" alt="WhiteDictate icon" class="brand-icon" />
+        <span>WhiteDictate</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#release">Release Notes</a>
+        <a class="nav-github" href="https://github.com/AnbumathiVendan/WhiteDictate" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-badge">
+        <span class="dot"></span>
+        <span id="version-pill">macOS Apple Silicon • Open Source</span>
+      </div>
+
+      <h1>Speak naturally.<br />Private dictation, perfected.</h1>
+      <p class="hero-sub">
+        WhiteDictate runs <strong>Parakeet Unified 0.6B</strong> locally on Apple Metal for instant live transcription, smart AI polishing, and one-keystroke Markdown notes—with zero audio ever leaving your Mac.
+      </p>
+
+      <div class="cta-row">
+        <a id="download-dmg-btn" class="btn-primary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/latest">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span id="download-dmg-label">Download for macOS (.dmg)</span>
+        </a>
+        <a id="download-zip-btn" class="btn-secondary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases">
+          <span id="download-zip-label">View All Releases</span>
+        </a>
+      </div>
+      <p class="meta-line" id="release-meta">Requires Apple Silicon (M1–M5) • macOS 15.0 or later • Free &amp; MIT Licensed</p>
+
+      <div class="dock-showcase" aria-label="WhiteDictate live floating dock preview">
+        <div class="transcript-drawer">
+          <span class="committed">Let's ship the release today and attach the installer.</span><span class="tentative"> Make sure updates verify cleanly.</span>
+        </div>
+        <div class="floating-dock">
+          <div class="dock-left">
+            <div class="dock-emblem">
+              <img src="assets/icon.png" alt="" />
+            </div>
+            <div class="dock-status">
+              <span class="dock-mode">DICTATE</span>
+              <span class="dock-timer">0:08</span>
+            </div>
+          </div>
+          <div class="spectrum" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <div class="dock-actions">
+            <span class="dock-done">✓</span>
+            <span class="dock-cancel">✕</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="section-head">
+        <h2>Built for speed, clarity, and control</h2>
+        <p>Everything you need for daily voice writing without subscriptions or vendor lock-in.</p>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <div class="card-icon">🎙️</div>
+          <h3>Local Parakeet 0.6B</h3>
+          <p>Runs locally via <code>transcribe.cpp</code> and Apple Metal. Live partial transcripts stream as you speak with hold or smart tap-to-toggle hotkeys.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">✨</div>
+          <h3>Bring Your Own AI</h3>
+          <p>Optional post-processing with <strong>Google Gemini</strong>, <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>Apple Intelligence</strong>, or local <strong>Ollama / LM Studio</strong> models with custom prompt injection.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">📝</div>
+          <h3>Markdown Notetaker</h3>
+          <p>Press <code>⌥N</code> to capture structured <code>.md</code> voice notes with AI summaries and key points straight into your chosen Obsidian or Notes folder.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🎯</div>
+          <h3>Smart Text-Field Paste</h3>
+          <p>Detects editable text fields via Accessibility before auto-pasting—skipping empty Desktop spaces so stray clipping files are never created.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🧬</div>
+          <h3>Custom Words &amp; Audio Files</h3>
+          <p>Keep personal names, acronyms, and technical terms accurate with fuzzy matching, or drop <code>.wav</code>, <code>.m4a</code>, <code>.mp3</code>, and <code>.mov</code> files to transcribe.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🔄</div>
+          <h3>Automatic GitHub Updates</h3>
+          <p>Checks GitHub Releases automatically or on demand, verifies SHA-256 checksums, updates the app bundle, and relaunches cleanly.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="section-head">
+        <h2>First-Time Setup</h2>
+        <p>Open-source macOS builds are ad-hoc signed. One quick command clears macOS Gatekeeper.</p>
+      </div>
+
+      <div class="steps">
+        <div class="step-card">
+          <span class="step-num">1</span>
+          <div>
+            <h3>Install WhiteDictate.app</h3>
+            <p>Open the downloaded <code>.dmg</code> and drag <strong>WhiteDictate.app</strong> into your <strong>Applications</strong> folder.</p>
+          </div>
+        </div>
+        <div class="step-card">
+          <span class="step-num">2</span>
+          <div>
+            <h3>Allow Unsigned App Once</h3>
+            <p>Right-click the app and choose <strong>Open</strong>, or run this Terminal command:</p>
+            <div class="code-row">
+              <code id="xattr-cmd">xattr -cr /Applications/WhiteDictate.app</code>
+              <button id="copy-xattr-btn" type="button">Copy</button>
+            </div>
+          </div>
+        </div>
+        <div class="step-card">
+          <span class="step-num">3</span>
+          <div>
+            <h3>Grant Permissions &amp; Model</h3>
+            <p>Follow the 3-step Welcome Guide to download Parakeet Unified 0.6B (~730 MB), pick your hotkey, and allow Microphone + Accessibility access.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="release" class="section">
+      <div class="release-card">
+        <div class="release-top">
+          <div>
+            <span class="eyebrow">LATEST GITHUB RELEASE</span>
+            <h2 id="release-title">WhiteDictate</h2>
+          </div>
+          <a id="release-page-link" class="btn-secondary small" href="https://github.com/AnbumathiVendan/WhiteDictate/releases" target="_blank" rel="noopener">GitHub Releases ↗</a>
+        </div>
+        <pre id="release-notes" class="release-notes">Checking GitHub Releases for the latest release notes…</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Built by <a href="https://github.com/AnbumathiVendan" target="_blank" rel="noopener">Anbumathi Vendan</a> • MIT License</span>
+    <span><a href="https://github.com/AnbumathiVendan/WhiteDictate" target="_blank" rel="noopener">Source on GitHub</a></span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

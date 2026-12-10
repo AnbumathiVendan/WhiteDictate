@@ -1,0 +1,32 @@
+# Build & local dependency artifacts
+WhiteDictate/build/
+transcribe-build/
+transcribe-dist/
+dist/
+*.o
+*.a
+*.dylib
+*.dmg
+*.zip
+*.sha256
+
+# Models & local user secrets/data (never commit)
+*.gguf
+*.bin
+*.sqlite
+*.db
+secrets.json
+settings.json
+.env
+.env.*
+*.pem
+*.p12
+*.key
+
+# macOS / IDE metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+*.xcuserstate
+.vscode/
+.idea/

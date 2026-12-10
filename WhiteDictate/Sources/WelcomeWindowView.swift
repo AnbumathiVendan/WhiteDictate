@@ -1,0 +1,717 @@
+import AppKit
+import Carbon.HIToolbox
+import Combine
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+final class WelcomeLocalState: ObservableObject {
+    @Published var step: Int = 0
+    @Published var hasMicPermission: Bool = AudioRecorder.hasPermission()
+    @Published var glowPhase: Bool = false
+}
+
+struct LivingWaveformLogo: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            let baseHeights: [CGFloat] = [7, 13, 19, 23, 19, 13, 7]
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(white: 0.11), Color(white: 0.03)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 48, height: 48)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.45), Color.white.opacity(0.15)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.2
+                            )
+                    )
+                    .shadow(color: Color.white.opacity(0.18), radius: 10, x: 0, y: 4)
+
+                HStack(spacing: 2.5) {
+                    ForEach(0..<7, id: \.self) { idx in
+                        let wave = 0.72 + 0.28 * sin(t * 3.2 + Double(idx) * 0.75)
+                        Capsule(style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white,
+                                        Color(white: 0.82),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .frame(width: 2.8, height: max(4, baseHeights[idx] * wave))
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct WelcomeExperienceView: View {
+    @ObservedObject var settingsStore: SettingsStore
+    @ObservedObject var modelManager: ModelManager
+    @ObservedObject var hotkeyManager: HotkeyManager
+    @ObservedObject var localState: WelcomeLocalState
+    @Environment(\.colorScheme) private var systemColorScheme
+
+    let onFinish: () -> Void
+
+    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
+    private let accentCyan = Color(red: 0.18, green: 0.88, blue: 0.98)
+
+    private var isDark: Bool {
+        ThemePalette.resolveIsDark(theme: settingsStore.settings.theme, systemColorScheme: systemColorScheme)
+    }
+
+    private var primaryText: Color {
+        isDark ? Color.white.opacity(0.96) : Color(red: 0.08, green: 0.09, blue: 0.12)
+    }
+
+    private var secondaryText: Color {
+        isDark ? Color.white.opacity(0.58) : Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.58)
+    }
+
+    private var cardFill: Color {
+        isDark ? Color.white.opacity(0.06) : Color.white.opacity(0.50)
+    }
+
+    private var cardBorder: Color {
+        isDark ? Color.white.opacity(0.12) : Color.white.opacity(0.80)
+    }
+
+    private var isStep1Complete: Bool {
+        modelManager.activeModelDisplayName != "No model installed"
+    }
+
+    private var isStep2Complete: Bool {
+        !hotkeyManager.isCapturingShortcut
+    }
+
+    private var isStep3Complete: Bool {
+        localState.hasMicPermission && hotkeyManager.isAccessibilityTrusted
+    }
+
+    private var canAdvanceCurrentStep: Bool {
+        switch localState.step {
+        case 0: return isStep1Complete
+        case 1: return isStep2Complete
+        default: return isStep3Complete
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let hPad = max(28, min(68, geo.size.width * 0.06))
+            let spacious = geo.size.height >= 640
+            let topHeroHeight = max(210, (geo.size.height - 28) * (3.0 / 7.0))
+
+            ZStack {
+                // Animated ambient aurora glow
+                ZStack {
+                    Circle()
+                        .fill(accentCyan.opacity(isDark ? 0.16 : 0.14))
+                        .frame(width: max(300, geo.size.width * 0.40), height: max(300, geo.size.width * 0.40))
+                        .blur(radius: 85)
+                        .offset(
+                            x: localState.glowPhase ? -geo.size.width * 0.22 : -geo.size.width * 0.14,
+                            y: localState.glowPhase ? -geo.size.height * 0.20 : -geo.size.height * 0.12
+                        )
+
+                    Circle()
+                        .fill(accentBlue.opacity(isDark ? 0.20 : 0.15))
+                        .frame(width: max(340, geo.size.width * 0.44), height: max(340, geo.size.width * 0.44))
+                        .blur(radius: 95)
+                        .offset(
+                            x: localState.glowPhase ? geo.size.width * 0.22 : geo.size.width * 0.14,
+                            y: localState.glowPhase ? geo.size.height * 0.20 : geo.size.height * 0.12
+                        )
+                }
+                .allowsHitTesting(false)
+
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 28)
+
+                    // Top ~3/7 hero: logo + title + 3-step progress
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 8)
+                        headerSection(spacious: spacious, windowHeight: geo.size.height)
+                        Spacer(minLength: 14)
+                        stepIndicator(spacious: spacious)
+                        Spacer(minLength: 10)
+                    }
+                    .frame(height: topHeroHeight)
+
+                    Rectangle()
+                        .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.07))
+                        .frame(height: 1)
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Group {
+                            switch localState.step {
+                            case 0:
+                                step1ModelView(spacious: spacious)
+                                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                            case 1:
+                                step2ShortcutView(spacious: spacious)
+                                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                            default:
+                                step3PermissionsView(spacious: spacious)
+                                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                            }
+                        }
+                        .padding(.vertical, spacious ? 22 : 16)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+
+                    Rectangle()
+                        .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.07))
+                        .frame(height: 1)
+
+                    footerNav
+                        .padding(.vertical, spacious ? 18 : 14)
+                }
+                .padding(.horizontal, hPad)
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .onAppear {
+            hotkeyManager.refreshTrustStatus()
+            localState.hasMicPermission = AudioRecorder.hasPermission()
+            withAnimation(.easeInOut(duration: 4.5).repeatForever(autoreverses: true)) {
+                localState.glowPhase = true
+            }
+        }
+        .onReceive(Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()) { _ in
+            let mic = AudioRecorder.hasPermission()
+            if mic != localState.hasMicPermission {
+                localState.hasMicPermission = mic
+            }
+            hotkeyManager.refreshTrustStatus()
+        }
+        .onChange(of: localState.step) { _, newStep in
+            if newStep != 1 {
+                hotkeyManager.isCapturingShortcut = false
+            }
+        }
+        .onDisappear {
+            hotkeyManager.isCapturingShortcut = false
+        }
+    }
+
+    private func headerSection(spacious: Bool, windowHeight: CGFloat) -> some View {
+        let logoScale: CGFloat = windowHeight >= 660 ? 1.32 : (spacious ? 1.18 : 1.04)
+        let titleSize: CGFloat = windowHeight >= 660 ? 32 : (spacious ? 28 : 23)
+        let subSize: CGFloat = windowHeight >= 660 ? 15 : (spacious ? 14 : 12.5)
+
+        return VStack(spacing: spacious ? 18 : 12) {
+            LivingWaveformLogo()
+                .scaleEffect(logoScale)
+                .padding(.bottom, 4)
+
+            VStack(spacing: 6) {
+                Text("Welcome to WhiteDictate")
+                    .font(.system(size: titleSize, weight: .bold))
+                    .foregroundStyle(primaryText)
+                Text("Fast, private live speech-to-text powered by Parakeet.")
+                    .font(.system(size: subSize))
+                    .foregroundStyle(secondaryText)
+            }
+            .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func stepIndicator(spacious: Bool) -> some View {
+        let items: [(title: String, icon: String, done: Bool)] = [
+            ("Choose Model", "cpu", localState.step > 0 && isStep1Complete),
+            ("Set Shortcut", "command", localState.step > 1 && isStep2Complete),
+            ("Permissions", "checkmark.shield", isStep3Complete && localState.step == 2),
+        ]
+
+        return HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            ForEach(0..<items.count, id: \.self) { idx in
+                let isCurrent = localState.step == idx
+                let canJumpBack = idx <= localState.step
+
+                Button {
+                    guard canJumpBack else { return }
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        localState.step = idx
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: items[idx].done ? "checkmark.circle.fill" : items[idx].icon)
+                            .font(.system(size: spacious ? 13 : 12, weight: .semibold))
+                        Text("\(idx + 1). \(items[idx].title)")
+                            .font(.system(size: spacious ? 13.5 : 12.5, weight: isCurrent ? .semibold : .medium))
+                    }
+                    .foregroundStyle(
+                        isCurrent ? Color.white : (items[idx].done ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText)
+                    )
+                    .padding(.horizontal, spacious ? 16 : 13)
+                    .padding(.vertical, spacious ? 9 : 7)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                isCurrent
+                                    ? LinearGradient(colors: [accentBlue, accentBlue.opacity(0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    : LinearGradient(colors: [cardFill, cardFill], startPoint: .top, endPoint: .bottom)
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(isCurrent ? Color.white.opacity(0.25) : cardBorder, lineWidth: 1)
+                            )
+                    )
+                    .shadow(color: isCurrent ? accentBlue.opacity(0.30) : .clear, radius: 8, x: 0, y: 3)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canJumpBack)
+
+                if idx < items.count - 1 {
+                    Rectangle()
+                        .fill(items[idx].done ? accentBlue.opacity(0.55) : cardBorder)
+                        .frame(height: 1.5)
+                        .frame(maxWidth: 34)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Step 1: Model
+
+    private func step1ModelView(spacious: Bool) -> some View {
+        let featuredIDs = ["parakeet-unified-en-0.6b", "nemotron-labs-unified-asr-0.6b", "moonshine-streaming-small"]
+        let models = DictationModelInfo.catalog.filter { featuredIDs.contains($0.id) }
+
+        return VStack(alignment: .leading, spacing: spacious ? 14 : 10) {
+            HStack {
+                Text("Select a dictation model")
+                    .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                Spacer()
+                Button {
+                    chooseCustomModel()
+                } label: {
+                    Label("Browse .gguf…", systemImage: "folder")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(spacious ? .regular : .small)
+            }
+
+            VStack(spacing: spacious ? 12 : 9) {
+                ForEach(models) { model in
+                    let installed = modelManager.isInstalled(model)
+                    let active = modelManager.isActive(model)
+                    let dl = modelManager.activeDownloads[model.id]
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 7) {
+                                Text(model.name)
+                                    .font(.system(size: spacious ? 14.5 : 13.5, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+                                if model.isRecommended {
+                                    pill("Recommended", fill: accentBlue.opacity(0.22), text: accentBlue)
+                                }
+                                if active {
+                                    pill("Active", fill: Color.green.opacity(0.22), text: Color(red: 0.25, green: 0.85, blue: 0.50))
+                                } else if installed {
+                                    pill("Installed", fill: cardFill, text: secondaryText)
+                                }
+                            }
+
+                            HStack(spacing: 18) {
+                                miniPercentBar(label: "Speed", percent: model.speedPercent)
+                                miniPercentBar(label: "Accuracy", percent: model.accuracyPercent)
+                            }
+                        }
+
+                        Spacer()
+
+                        if let dl {
+                            HStack(spacing: 8) {
+                                ProgressView(value: dl.fractionCompleted)
+                                    .frame(width: 96)
+                                    .tint(accentBlue)
+                                Button("Cancel") {
+                                    modelManager.cancelDownload(id: model.id)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        } else if installed {
+                            if !active {
+                                Button("Use") {
+                                    modelManager.activateModel(model)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(accentBlue)
+                                .controlSize(spacious ? .regular : .small)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color(red: 0.25, green: 0.85, blue: 0.50))
+                                    .font(.system(size: 19))
+                            }
+                        } else {
+                            Button {
+                                modelManager.downloadModel(model)
+                            } label: {
+                                Label("Install", systemImage: "arrow.down.circle.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accentBlue)
+                            .controlSize(spacious ? .regular : .small)
+                        }
+                    }
+                    .padding(spacious ? 16 : 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(active ? accentBlue.opacity(isDark ? 0.12 : 0.08) : cardFill)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(active ? accentBlue.opacity(0.65) : cardBorder, lineWidth: active ? 1.4 : 1)
+                            )
+                    )
+                }
+            }
+
+            if !isStep1Complete {
+                Text("Install or choose a GGUF model to continue.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    // MARK: - Step 2: Shortcut
+
+    private func step2ShortcutView(spacious: Bool) -> some View {
+        VStack(alignment: .leading, spacing: spacious ? 18 : 13) {
+            Text("Configure your trigger hotkey")
+                .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                .foregroundStyle(primaryText)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Trigger Hotkey")
+                        .font(.system(size: spacious ? 14 : 13.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text("Click the shortcut pill to record any custom key combination")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                }
+
+                Spacer()
+
+                Button {
+                    hotkeyManager.isCapturingShortcut.toggle()
+                } label: {
+                    Text(
+                        hotkeyManager.isCapturingShortcut
+                            ? "Press keys… (Esc cancels)"
+                            : ShortcutDisplay.format(
+                                keyCode: settingsStore.settings.hotkeyKeyCode,
+                                modifiers: settingsStore.settings.hotkeyModifiers
+                            )
+                    )
+                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(hotkeyManager.isCapturingShortcut ? accentBlue : primaryText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(hotkeyManager.isCapturingShortcut ? accentBlue.opacity(0.22) : cardFill)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(hotkeyManager.isCapturingShortcut ? accentBlue : cardBorder, lineWidth: 1.2)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Click to change hotkey")
+
+                Button("Reset") {
+                    hotkeyManager.isCapturingShortcut = false
+                    settingsStore.settings.hotkeyKeyCode = UInt16(kVK_ANSI_Q)
+                    settingsStore.settings.hotkeyModifiers = AppSettings.defaultModifiers
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(spacious ? 18 : 14)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(cardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 1)
+                    )
+            )
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Activation Mode")
+                    .font(.system(size: spacious ? 14 : 13, weight: .semibold))
+                    .foregroundStyle(primaryText)
+
+                HStack(spacing: 12) {
+                    ForEach(ActivationMode.allCases) { mode in
+                        let selected = settingsStore.settings.activationMode == mode
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                settingsStore.settings.activationMode = mode
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(shortModeTitle(mode))
+                                        .font(.system(size: spacious ? 13 : 12.5, weight: .semibold))
+                                        .foregroundStyle(primaryText)
+                                    Spacer()
+                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(selected ? accentBlue : secondaryText)
+                                }
+                                Text(shortModeDesc(mode))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(spacious ? 14 : 11)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? accentBlue.opacity(isDark ? 0.18 : 0.12) : cardFill)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(selected ? accentBlue.opacity(0.65) : cardBorder, lineWidth: selected ? 1.3 : 1)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 3: Permissions
+
+    private func step3PermissionsView(spacious: Bool) -> some View {
+        VStack(alignment: .leading, spacing: spacious ? 16 : 12) {
+            Text("Enable macOS Permissions")
+                .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                .foregroundStyle(primaryText)
+
+            permissionCard(
+                icon: "mic.fill",
+                title: "Microphone Access",
+                subtitle: "Captures your voice locally on your Mac.",
+                granted: localState.hasMicPermission,
+                actionTitle: "Grant Access",
+                spacious: spacious
+            ) {
+                AudioRecorder.requestPermission { granted in
+                    localState.hasMicPermission = granted
+                    if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+
+            permissionCard(
+                icon: "keyboard",
+                title: "Accessibility Access",
+                subtitle: "Enables the global \(ShortcutDisplay.format(keyCode: settingsStore.settings.hotkeyKeyCode, modifiers: settingsStore.settings.hotkeyModifiers)) hotkey and Cmd+V auto-paste.",
+                granted: hotkeyManager.isAccessibilityTrusted,
+                actionTitle: "Enable Access",
+                spacious: spacious
+            ) {
+                hotkeyManager.promptForAccessibility()
+            }
+
+            if !isStep3Complete {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(accentBlue)
+                    Text("Enable both Microphone and Accessibility permissions to finish setup.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                }
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    private func permissionCard(
+        icon: String,
+        title: String,
+        subtitle: String,
+        granted: Bool,
+        actionTitle: String,
+        spacious: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(granted ? Color(red: 0.25, green: 0.85, blue: 0.50) : accentBlue)
+                .frame(width: 38, height: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(granted ? Color.green.opacity(0.14) : accentBlue.opacity(0.14))
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: spacious ? 14 : 13.5, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(secondaryText)
+            }
+
+            Spacer()
+
+            if granted {
+                Label("Enabled", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.25, green: 0.85, blue: 0.50))
+            } else {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .tint(accentBlue)
+                    .controlSize(spacious ? .regular : .small)
+            }
+        }
+        .padding(spacious ? 18 : 14)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(cardFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(granted ? Color.green.opacity(0.35) : cardBorder, lineWidth: 1)
+                )
+        )
+    }
+
+    private var footerNav: some View {
+        HStack {
+            if localState.step > 0 {
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        localState.step -= 1
+                    }
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Spacer()
+
+            if localState.step < 2 {
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        localState.step += 1
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Continue")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accentBlue)
+                .disabled(!canAdvanceCurrentStep)
+            } else {
+                Button {
+                    settingsStore.settings.hasCompletedOnboarding = true
+                    onFinish()
+                } label: {
+                    Label("Get Started", systemImage: "sparkles")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accentBlue)
+                .disabled(!canAdvanceCurrentStep)
+            }
+        }
+    }
+
+    private func miniPercentBar(label: String, percent: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(secondaryText)
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(secondaryText.opacity(0.22))
+                    .frame(width: 52, height: 5)
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(accentBlue)
+                    .frame(width: 52.0 * CGFloat(percent) / 100.0, height: 5)
+            }
+            Text("\(percent)%")
+                .font(.system(size: 11, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(primaryText)
+        }
+    }
+
+    private func pill(_ title: String, fill: Color, text: Color) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(text)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(Capsule(style: .continuous).fill(fill))
+    }
+
+    private func shortModeTitle(_ mode: ActivationMode) -> String {
+        switch mode {
+        case .holdOrToggle: return "Smart Hold / Tap"
+        case .holdOnly: return "Hold to Speak"
+        case .toggleOnly: return "Tap to Toggle"
+        }
+    }
+
+    private func shortModeDesc(_ mode: ActivationMode) -> String {
+        switch mode {
+        case .holdOrToggle: return "Tap to toggle or hold >300ms."
+        case .holdOnly: return "Release key to finish."
+        case .toggleOnly: return "Press once to start & stop."
+        }
+    }
+
+    private func chooseCustomModel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "gguf") ?? .data]
+        if panel.runModal() == .OK, let url = panel.url {
+            modelManager.activateCustomFile(url)
+        }
+    }
+}
