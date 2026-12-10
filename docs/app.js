@@ -50,11 +50,11 @@ async function hydrateLatestRelease() {
     releaseNotes.textContent = body || "Automated macOS Apple Silicon release built via GitHub Actions.";
   } catch {
     versionPill.textContent = "macOS Apple Silicon • Open Source";
-    dmgBtn.href = RELEASES_URL;
-    zipBtn.href = RELEASES_URL;
-    releaseTitle.textContent = "Ready for First Release";
+    dmgBtn.href = "https://github.com/AnbumathiVendan/WhiteDictate/releases/latest/download/WhiteDictate-macOS-arm64.dmg";
+    zipBtn.href = "https://github.com/AnbumathiVendan/WhiteDictate/releases/latest/download/WhiteDictate-macOS-arm64.zip";
+    releaseTitle.textContent = "Latest Release";
     releaseNotes.textContent =
-      "Push a version tag (e.g. git tag v1.0.0 && git push origin main --tags) to automatically build and publish WhiteDictate-macOS-arm64.dmg and .zip here.";
+      "Download the latest macOS Apple Silicon build above, or view all releases on GitHub.";
   }
 }
 
