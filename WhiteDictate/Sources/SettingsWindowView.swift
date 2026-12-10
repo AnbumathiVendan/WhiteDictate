@@ -1307,6 +1307,7 @@ struct SettingsWindowView: View {
             HStack(spacing: 20) {
                 percentMetric(title: "Speed", percent: model.speedPercent)
                 percentMetric(title: "Accuracy", percent: model.accuracyPercent)
+                sizeMetric(model.formattedSize)
                 Spacer()
             }
         }
@@ -1329,6 +1330,7 @@ struct SettingsWindowView: View {
                 .foregroundStyle(primaryText)
 
             pillBadge("Custom", fill: accentBlue.opacity(0.18), text: accentBlue)
+            pillBadge(custom.formattedSize, fill: cardFill, text: secondaryText)
 
             if active {
                 pillBadge("Active", fill: Color.green.opacity(0.22), text: Color(red: 0.25, green: 0.85, blue: 0.50))
@@ -1444,6 +1446,18 @@ struct SettingsWindowView: View {
             )
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func sizeMetric(_ sizeText: String) -> some View {
+        HStack(spacing: 6) {
+            Text("Size")
+                .font(.system(size: 11))
+                .foregroundStyle(secondaryText)
+            Text(sizeText)
+                .font(.system(size: 11.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(primaryText)
+        }
     }
 
     private func percentMetric(title: String, percent: Int) -> some View {

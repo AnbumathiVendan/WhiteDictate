@@ -10,6 +10,10 @@ struct DictationModelInfo: Identifiable, Hashable {
     let accuracyPercent: Int
     let isRecommended: Bool
 
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+    }
+
     static let catalog: [DictationModelInfo] = [
         DictationModelInfo(
             id: "parakeet-unified-en-0.6b",
@@ -88,6 +92,14 @@ struct InstalledCustomModel: Identifiable, Hashable {
     var id: String { url.path }
     let name: String
     let url: URL
+
+    var formattedSize: String {
+        let vals = try? url.resourceValues(forKeys: [.fileSizeKey])
+        if let bytes = vals?.fileSize, bytes > 0 {
+            return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        }
+        return "Custom"
+    }
 }
 
 struct ModelDownloadProgress {

@@ -341,6 +341,15 @@ struct WelcomeExperienceView: View {
                             HStack(spacing: 18) {
                                 miniPercentBar(label: "Speed", percent: model.speedPercent)
                                 miniPercentBar(label: "Accuracy", percent: model.accuracyPercent)
+                                HStack(spacing: 5) {
+                                    Text("Size")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(secondaryText)
+                                    Text(model.formattedSize)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(primaryText)
+                                }
                             }
                         }
 
