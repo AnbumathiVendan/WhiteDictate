@@ -283,8 +283,8 @@ struct SettingsWindowView: View {
                                 .padding(.bottom, 2)
                         }
 
-                        if case .available(let info) = updateManager.status {
-                            updateAvailableBanner(info)
+                        if updateBannerInfo != nil {
+                            updateAvailableBanner
                                 .padding(.horizontal, 22)
                                 .padding(.top, hotkeyManager.isAccessibilityTrusted ? 14 : 8)
                                 .padding(.bottom, 2)
@@ -334,40 +334,61 @@ struct SettingsWindowView: View {
         }
     }
 
-    private func updateAvailableBanner(_ info: ReleaseUpdateInfo) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(accentBlue)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("WhiteDictate v\(info.version) is available")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(primaryText)
-                Text("A new update is ready to download and install.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(secondaryText)
-            }
-
-            Spacer(minLength: 8)
-
-            Button("Install & Relaunch") {
-                updateManager.installAvailableUpdate()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(accentBlue)
-            .controlSize(.small)
+    private var updateBannerInfo: ReleaseUpdateInfo? {
+        switch updateManager.status {
+        case .available(let info), .downloading(_, let info), .installing(let info):
+            return info
+        default:
+            return nil
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(accentBlue.opacity(isDark ? 0.16 : 0.10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(accentBlue.opacity(0.40), lineWidth: 1)
-                )
-        )
+    }
+
+    @ViewBuilder
+    private var updateAvailableBanner: some View {
+        if let info = updateBannerInfo {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(accentBlue)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("WhiteDictate v\(info.version) is available")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text(updateStatusSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
+                }
+
+                Spacer(minLength: 8)
+
+                switch updateManager.status {
+                case .downloading(let pct, _):
+                    ProgressView(value: pct)
+                        .frame(width: 90)
+                        .tint(accentBlue)
+                case .installing:
+                    ProgressView().controlSize(.small)
+                default:
+                    Button("Install & Relaunch") {
+                        updateManager.installAvailableUpdate()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accentBlue)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(accentBlue.opacity(isDark ? 0.16 : 0.10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(accentBlue.opacity(0.40), lineWidth: 1)
+                    )
+            )
+        }
     }
 
     private var accessibilityWarningBanner: some View {

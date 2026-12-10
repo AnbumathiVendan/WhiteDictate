@@ -252,7 +252,7 @@ struct WelcomeExperienceView: View {
             ("Permissions", "checkmark.shield", isStep4Complete && localState.step == 3),
         ]
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 6) {
             Spacer(minLength: 0)
             ForEach(0..<items.count, id: \.self) { idx in
                 let isCurrent = localState.step == idx
@@ -264,17 +264,19 @@ struct WelcomeExperienceView: View {
                         localState.step = idx
                     }
                 } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 5) {
                         Image(systemName: items[idx].done ? "checkmark.circle.fill" : items[idx].icon)
-                            .font(.system(size: spacious ? 13 : 12, weight: .semibold))
+                            .font(.system(size: spacious ? 12.5 : 11.5, weight: .semibold))
                         Text("\(idx + 1). \(items[idx].title)")
-                            .font(.system(size: spacious ? 13.5 : 12.5, weight: isCurrent ? .semibold : .medium))
+                            .font(.system(size: spacious ? 13 : 12, weight: isCurrent ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(
                         isCurrent ? Color.white : (items[idx].done ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText)
                     )
-                    .padding(.horizontal, spacious ? 16 : 13)
-                    .padding(.vertical, spacious ? 9 : 7)
+                    .padding(.horizontal, spacious ? 13 : 10)
+                    .padding(.vertical, spacious ? 8 : 6.5)
                     .background(
                         Capsule(style: .continuous)
                             .fill(
@@ -296,7 +298,7 @@ struct WelcomeExperienceView: View {
                     Rectangle()
                         .fill(items[idx].done ? accentBlue.opacity(0.55) : cardBorder)
                         .frame(height: 1.5)
-                        .frame(maxWidth: 34)
+                        .frame(maxWidth: 20)
                 }
             }
             Spacer(minLength: 0)
@@ -568,10 +570,7 @@ struct WelcomeExperienceView: View {
                         let active = selected == provider
                         let disabled = (provider == .appleIntelligence && !TextCleanup.isAppleIntelligenceAvailable)
                         Button {
-                            settingsStore.settings.aiProvider = provider
-                            settingsStore.settings.appleIntelligenceCleanup = (provider == .appleIntelligence)
-                            localState.aiKeyInput = secretsStore.apiKey(for: provider)
-                            localState.aiValidation = .idle
+                            selectWelcomeProvider(provider)
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: provider.iconName)
@@ -628,12 +627,53 @@ struct WelcomeExperienceView: View {
                     }
                 }
                 .onAppear {
-                    localState.aiKeyInput = secretsStore.apiKey(for: selected)
+                    let saved = secretsStore.apiKey(for: selected)
+                    localState.aiKeyInput = saved
+                    if !saved.isEmpty && localState.aiValidation == .idle {
+                        validateWelcomeAPIKey(provider: selected, key: saved)
+                    }
                 }
             } else if selected == .local {
-                Text("Local server: \(settingsStore.settings.aiLocalBaseURL) (configure models in the AI tab).")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(secondaryText)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        TextField("http://localhost:11434/v1", text: $settingsStore.settings.aiLocalBaseURL)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.65))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                            )
+                        Button("Ollama") {
+                            settingsStore.settings.aiLocalBaseURL = "http://localhost:11434/v1"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Button("LM Studio") {
+                            settingsStore.settings.aiLocalBaseURL = "http://localhost:1234/v1"
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    TextField(
+                        "Model ID (e.g. llama3.2)",
+                        text: Binding(
+                            get: { settingsStore.settings.selectedModel(for: .local) },
+                            set: { settingsStore.settings.aiModelByProvider[AIProviderKind.local.rawValue] = $0 }
+                        )
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.65))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    )
+                }
             }
         }
     }
@@ -664,6 +704,18 @@ struct WelcomeExperienceView: View {
         )
     }
 
+    private func selectWelcomeProvider(_ provider: AIProviderKind) {
+        localState.aiValidationTask?.cancel()
+        settingsStore.settings.aiProvider = provider
+        settingsStore.settings.appleIntelligenceCleanup = (provider == .appleIntelligence)
+        let saved = secretsStore.apiKey(for: provider)
+        localState.aiKeyInput = saved
+        localState.aiValidation = .idle
+        if provider.requiresAPIKey && !saved.isEmpty {
+            validateWelcomeAPIKey(provider: provider, key: saved)
+        }
+    }
+
     private func validateWelcomeAPIKey(provider: AIProviderKind, key: String) {
         localState.aiValidationTask?.cancel()
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -675,11 +727,25 @@ struct WelcomeExperienceView: View {
         localState.aiValidationTask = Task {
             try? await Task.sleep(nanoseconds: 650_000_000)
             if Task.isCancelled { return }
-            let result = await AIPostProcessor.validateAPIKey(provider: provider, apiKey: trimmed, localBaseURL: settingsStore.settings.aiLocalBaseURL)
+            let outcome = await AIPostProcessor.validateAPIKeyAndFetchModels(
+                provider: provider,
+                apiKey: trimmed,
+                localBaseURL: settingsStore.settings.aiLocalBaseURL
+            )
             if Task.isCancelled { return }
             await MainActor.run {
                 if secretsStore.apiKey(for: provider) == trimmed {
-                    localState.aiValidation = result
+                    localState.aiValidation = outcome.state
+                    if !outcome.models.isEmpty {
+                        secretsStore.discoveredModelsByProvider[provider] = outcome.models
+                        if provider == .google {
+                            let current = settingsStore.settings.selectedModel(for: .google)
+                            if !outcome.models.contains(current),
+                               let best = AIPostProcessor.preferredGoogleModel(from: outcome.models) {
+                                settingsStore.settings.aiModelByProvider[AIProviderKind.google.rawValue] = best
+                            }
+                        }
+                    }
                 }
             }
         }

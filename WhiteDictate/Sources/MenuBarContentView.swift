@@ -189,6 +189,10 @@ struct MenuBarContentView: View {
                 Text("Updating…")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Color(red: 0.22, green: 0.56, blue: 1.0))
+            } else if case .installing = updateManager.status {
+                Text("Restarting…")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color(red: 0.22, green: 0.56, blue: 1.0))
             }
         }
     }
