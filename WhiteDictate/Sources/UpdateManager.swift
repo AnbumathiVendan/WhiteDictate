@@ -108,6 +108,9 @@ final class UpdateManager: NSObject, ObservableObject {
 
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse {
+            if http.statusCode == 403 || http.statusCode == 429 {
+                return try await fetchLatestReleaseFallback()
+            }
             if http.statusCode == 404 {
                 throw NSError(domain: "WhiteDictate.Updater", code: 404, userInfo: [
                     NSLocalizedDescriptionKey: "No published GitHub Releases found yet for \(Self.githubOwner)/\(Self.githubRepo)."
@@ -150,6 +153,41 @@ final class UpdateManager: NSObject, ObservableObject {
             version: normalizedVer,
             releaseNotes: (rel.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             htmlURL: htmlURL,
+            zipDownloadURL: zipURL,
+            sha256DownloadURL: shaURL
+        )
+    }
+
+    /// Fallback when api.github.com hits the unauthenticated 60 req/hr IP rate limit (HTTP 403/429).
+    private func fetchLatestReleaseFallback() async throws -> ReleaseUpdateInfo {
+        let latestWebURL = URL(string: "https://github.com/\(Self.githubOwner)/\(Self.githubRepo)/releases/latest")!
+        var req = URLRequest(url: latestWebURL)
+        req.timeoutInterval = 15
+        req.setValue("WhiteDictate/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        guard let finalURL = resp.url,
+              finalURL.path.contains("/releases/tag/"),
+              let tag = finalURL.pathComponents.last,
+              !tag.isEmpty else {
+            throw NSError(domain: "WhiteDictate.Updater", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "No published GitHub Releases found yet."
+            ])
+        }
+
+        let base = "https://github.com/\(Self.githubOwner)/\(Self.githubRepo)/releases/download/\(tag)"
+        guard let zipURL = URL(string: "\(base)/WhiteDictate-macOS-arm64.zip") else {
+            throw NSError(domain: "WhiteDictate.Updater", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid release download URL."
+            ])
+        }
+        let shaURL = URL(string: "\(base)/WhiteDictate-macOS-arm64.zip.sha256")
+
+        return ReleaseUpdateInfo(
+            tagName: tag,
+            version: Self.normalizeVersion(tag),
+            releaseNotes: "",
+            htmlURL: finalURL,
             zipDownloadURL: zipURL,
             sha256DownloadURL: shaURL
         )
