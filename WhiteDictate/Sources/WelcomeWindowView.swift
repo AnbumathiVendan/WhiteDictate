@@ -9,6 +9,9 @@ final class WelcomeLocalState: ObservableObject {
     @Published var step: Int = 0
     @Published var hasMicPermission: Bool = AudioRecorder.hasPermission()
     @Published var glowPhase: Bool = false
+    @Published var aiKeyInput: String = ""
+    @Published var aiValidation: APIKeyValidationState = .idle
+    var aiValidationTask: Task<Void, Never>?
 }
 
 struct LivingWaveformLogo: View {
@@ -66,6 +69,7 @@ struct WelcomeExperienceView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var modelManager: ModelManager
     @ObservedObject var hotkeyManager: HotkeyManager
+    @ObservedObject var secretsStore: AISecretsStore
     @ObservedObject var localState: WelcomeLocalState
     @Environment(\.colorScheme) private var systemColorScheme
 
@@ -102,7 +106,7 @@ struct WelcomeExperienceView: View {
         !hotkeyManager.isCapturingShortcut
     }
 
-    private var isStep3Complete: Bool {
+    private var isStep4Complete: Bool {
         localState.hasMicPermission && hotkeyManager.isAccessibilityTrusted
     }
 
@@ -110,7 +114,8 @@ struct WelcomeExperienceView: View {
         switch localState.step {
         case 0: return isStep1Complete
         case 1: return isStep2Complete
-        default: return isStep3Complete
+        case 2: return true // AI step is optional
+        default: return isStep4Complete
         }
     }
 
@@ -169,8 +174,11 @@ struct WelcomeExperienceView: View {
                             case 1:
                                 step2ShortcutView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                            case 2:
+                                step3AIOptionalView(spacious: spacious)
+                                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             default:
-                                step3PermissionsView(spacious: spacious)
+                                step4PermissionsView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             }
                         }
@@ -238,9 +246,10 @@ struct WelcomeExperienceView: View {
 
     private func stepIndicator(spacious: Bool) -> some View {
         let items: [(title: String, icon: String, done: Bool)] = [
-            ("Choose Model", "cpu", localState.step > 0 && isStep1Complete),
-            ("Set Shortcut", "command", localState.step > 1 && isStep2Complete),
-            ("Permissions", "checkmark.shield", isStep3Complete && localState.step == 2),
+            ("Model", "cpu", localState.step > 0 && isStep1Complete),
+            ("Shortcut", "command", localState.step > 1 && isStep2Complete),
+            ("AI (Optional)", "sparkles", localState.step > 2),
+            ("Permissions", "checkmark.shield", isStep4Complete && localState.step == 3),
         ]
 
         return HStack(spacing: 10) {
@@ -520,9 +529,165 @@ struct WelcomeExperienceView: View {
         }
     }
 
-    // MARK: - Step 3: Permissions
+    // MARK: - Step 3: AI (Optional)
 
-    private func step3PermissionsView(spacious: Bool) -> some View {
+    private func step3AIOptionalView(spacious: Bool) -> some View {
+        let selected = settingsStore.settings.aiProvider
+        return VStack(alignment: .leading, spacing: spacious ? 14 : 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Add AI Post-Processing (Optional)")
+                        .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text("You can skip this now and configure it anytime in the AI tab.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer()
+                Button("Skip") {
+                    settingsStore.settings.aiProvider = .off
+                    settingsStore.settings.appleIntelligenceCleanup = false
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        localState.step = 3
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                aiFeatureTile(icon: "list.bullet.rectangle", title: "Smart Lists & Emails", desc: "Auto-formats spoken lists, paragraphs, and email greetings.")
+                aiFeatureTile(icon: "face.smiling", title: "Spoken Emojis", desc: "Converts \"smiley emoji\" or \"thumbs up\" into real emojis.")
+                aiFeatureTile(icon: "wand.and.stars", title: "Prompt Engineering", desc: "End with \"prompt it\" to turn rough ideas into ready prompts.")
+                aiFeatureTile(icon: "textformat", title: "Custom Words", desc: "Keeps your personal names and technical terms accurate.")
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(AIProviderKind.allCases) { provider in
+                        let active = selected == provider
+                        let disabled = (provider == .appleIntelligence && !TextCleanup.isAppleIntelligenceAvailable)
+                        Button {
+                            settingsStore.settings.aiProvider = provider
+                            settingsStore.settings.appleIntelligenceCleanup = (provider == .appleIntelligence)
+                            localState.aiKeyInput = secretsStore.apiKey(for: provider)
+                            localState.aiValidation = .idle
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: provider.iconName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(provider.displayName)
+                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                            }
+                            .foregroundStyle(active ? Color.white : primaryText)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(active ? accentBlue : cardFill)
+                                    .overlay(Capsule(style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                            )
+                            .opacity(disabled ? 0.45 : 1.0)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(disabled)
+                    }
+                }
+            }
+
+            if selected.requiresAPIKey {
+                HStack(spacing: 8) {
+                    SecureField("Paste \(selected.displayName) API key…", text: $localState.aiKeyInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.65))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                        )
+                        .onChange(of: localState.aiKeyInput) { _, newValue in
+                            secretsStore.setAPIKey(newValue, for: selected)
+                            validateWelcomeAPIKey(provider: selected, key: newValue)
+                        }
+
+                    switch localState.aiValidation {
+                    case .checking:
+                        ProgressView().controlSize(.small)
+                    case .valid:
+                        Label("Valid", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.25, green: 0.85, blue: 0.50))
+                    case .invalid:
+                        Label("Invalid", systemImage: "xmark.octagon.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.36))
+                    case .idle:
+                        EmptyView()
+                    }
+                }
+                .onAppear {
+                    localState.aiKeyInput = secretsStore.apiKey(for: selected)
+                }
+            } else if selected == .local {
+                Text("Local server: \(settingsStore.settings.aiLocalBaseURL) (configure models in the AI tab).")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryText)
+            }
+        }
+    }
+
+    private func aiFeatureTile(icon: String, title: String, desc: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(accentBlue)
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accentBlue.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                Text(desc)
+                    .font(.system(size: 11))
+                    .foregroundStyle(secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(cardFill)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        )
+    }
+
+    private func validateWelcomeAPIKey(provider: AIProviderKind, key: String) {
+        localState.aiValidationTask?.cancel()
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            localState.aiValidation = .idle
+            return
+        }
+        localState.aiValidation = .checking
+        localState.aiValidationTask = Task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            if Task.isCancelled { return }
+            let result = await AIPostProcessor.validateAPIKey(provider: provider, apiKey: trimmed, localBaseURL: settingsStore.settings.aiLocalBaseURL)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                if secretsStore.apiKey(for: provider) == trimmed {
+                    localState.aiValidation = result
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 4: Permissions
+
+    private func step4PermissionsView(spacious: Bool) -> some View {
         VStack(alignment: .leading, spacing: spacious ? 16 : 12) {
             Text("Enable macOS Permissions")
                 .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
@@ -555,7 +720,7 @@ struct WelcomeExperienceView: View {
                 hotkeyManager.promptForAccessibility()
             }
 
-            if !isStep3Complete {
+            if !isStep4Complete {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
                         .foregroundStyle(accentBlue)
@@ -636,7 +801,7 @@ struct WelcomeExperienceView: View {
 
             Spacer()
 
-            if localState.step < 2 {
+            if localState.step < 3 {
                 Button {
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                         localState.step += 1

@@ -33,6 +33,7 @@ final class UpdateManager: NSObject, ObservableObject {
     private let settingsStore: SettingsStore
     private let canApplyUpdateNow: () -> Bool
     private var activeTask: Task<Void, Never>?
+    private var periodicTimer: Timer?
 
     var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
@@ -42,6 +43,21 @@ final class UpdateManager: NSObject, ObservableObject {
         self.settingsStore = settingsStore
         self.canApplyUpdateNow = canApplyUpdateNow
         super.init()
+        startPeriodicChecks()
+    }
+
+    deinit {
+        periodicTimer?.invalidate()
+    }
+
+    private func startPeriodicChecks() {
+        // Check every 6 hours while running when automatic update checks are enabled
+        periodicTimer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.settingsStore.settings.autoUpdateEnabled else { return }
+                self.checkForUpdates(userInitiated: false)
+            }
+        }
     }
 
     /// Returns true once after the running app version increased compared to the previous launch.
@@ -68,9 +84,6 @@ final class UpdateManager: NSObject, ObservableObject {
 
                 if Self.compareVersions(latest.version, self.currentVersion) == .orderedDescending {
                     self.status = .available(latest)
-                    if self.settingsStore.settings.autoUpdateEnabled {
-                        await self.downloadAndInstall(latest, userInitiated: userInitiated)
-                    }
                 } else {
                     self.status = .upToDate
                 }
