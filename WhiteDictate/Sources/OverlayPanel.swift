@@ -1,25 +1,38 @@
 import AppKit
 import SwiftUI
 
+private final class OverlayNSPanel: NSPanel {
+    var allowKeyWindow: Bool = false
+
+    override var canBecomeKey: Bool { allowKeyWindow }
+    override var canBecomeMain: Bool { allowKeyWindow }
+}
+
 @MainActor
 final class OverlayPanelController {
-    private var panel: NSPanel?
+    private var panel: OverlayNSPanel?
     private let viewModel: OverlayViewModel
     private let settingsStore: SettingsStore
     private var currentContentSize = CGSize(width: 356, height: 88)
     private var onCancel: () -> Void
     private var onStop: () -> Void
+    private var onSaveNote: () -> Void
+    private var onDeleteNote: () -> Void
 
     init(
         viewModel: OverlayViewModel,
         settingsStore: SettingsStore,
         onCancel: @escaping () -> Void,
-        onStop: @escaping () -> Void
+        onStop: @escaping () -> Void,
+        onSaveNote: @escaping () -> Void,
+        onDeleteNote: @escaping () -> Void
     ) {
         self.viewModel = viewModel
         self.settingsStore = settingsStore
         self.onCancel = onCancel
         self.onStop = onStop
+        self.onSaveNote = onSaveNote
+        self.onDeleteNote = onDeleteNote
     }
 
     func show() {
@@ -35,8 +48,19 @@ final class OverlayPanelController {
         }
     }
 
+    func setKeyWindowEnabled(_ enabled: Bool) {
+        ensurePanel()
+        guard let panel else { return }
+        panel.allowKeyWindow = enabled
+        if enabled {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
     func hide() {
         viewModel.isVisible = false
+        panel?.allowKeyWindow = false
         guard let panel else { return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
@@ -53,7 +77,7 @@ final class OverlayPanelController {
     private func ensurePanel() {
         guard panel == nil else { return }
 
-        let p = NSPanel(
+        let p = OverlayNSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 356, height: 88),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -73,6 +97,8 @@ final class OverlayPanelController {
             settingsStore: settingsStore,
             onCancel: { [weak self] in self?.onCancel() },
             onStop: { [weak self] in self?.onStop() },
+            onSaveNote: { [weak self] in self?.onSaveNote() },
+            onDeleteNote: { [weak self] in self?.onDeleteNote() },
             onSizeChanged: { [weak self] size in
                 self?.handleSizeChanged(size)
             }

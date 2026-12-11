@@ -6,6 +6,7 @@ import SwiftUI
 final class NotetakerTabLocalState: ObservableObject {
     @Published var viewingNote: MarkdownNoteItem?
     @Published var copiedNoteID: String?
+    @Published var searchText: String = ""
 }
 
 struct NotetakerTabView: View {
@@ -53,14 +54,14 @@ struct NotetakerTabView: View {
                         useNotetakerAction()
                     } label: {
                         Label(
-                            isRecordingNote ? "Stop & Save Note" : "Use Notetaker",
+                            isRecordingNote ? "Stop & Review Note" : (coordinator.state == .noteReview ? "Reviewing Note…" : "Use Notetaker"),
                             systemImage: isRecordingNote ? "stop.circle.fill" : "mic.badge.plus"
                         )
                         .font(.system(size: 12.5, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(isRecordingNote ? noteAmber : accentBlue)
-                    .disabled(coordinator.state == .finalizing || (coordinator.state == .recording && !isRecordingNote))
+                    .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !isRecordingNote))
                 }
                 .padding(.top, 18)
 
@@ -75,9 +76,10 @@ struct NotetakerTabView: View {
             notetakerManager.reloadNotes()
         }
         .onDisappear {
-            if hotkeyManager.isCapturingNotetakerShortcut {
-                hotkeyManager.isCapturingNotetakerShortcut = false
+            if hotkeyManager.captureTarget == .notetaker {
+                hotkeyManager.captureTarget = nil
             }
+            settingsStore.clearShortcutConflict()
         }
         .sheet(item: $localState.viewingNote) { note in
             notePreviewSheet(note)
@@ -135,52 +137,58 @@ struct NotetakerTabView: View {
     }
 
     private var shortcutAndFormattingSection: some View {
-        sectionCard(title: "Hotkey & Markdown Format") {
+        sectionCard(title: "Hotkey, Activation & Markdown") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Notetaker Shortcut")
+                ShortcutCaptureRow(
+                    settingsStore: settingsStore,
+                    hotkeyManager: hotkeyManager,
+                    target: .notetaker,
+                    title: "Notetaker Shortcut",
+                    subtitle: "Starts voice capture and opens a compact preview where you can edit, Save (.md), or Delete.",
+                    isDark: isDark
+                )
+
+                Divider().opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Notetaker Trigger Mode")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(primaryText)
-                        Text("Press once to start recording a note, press again to save as .md")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(secondaryText)
+                        Spacer()
+                        Picker("", selection: $settingsStore.settings.notetakerActivationMode) {
+                            ForEach(ActivationMode.allCases) { mode in
+                                Text(mode.shortName).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 220)
                     }
+                    Text(settingsStore.settings.notetakerActivationMode.explanation)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
 
-                    Spacer()
-
-                    Button {
-                        hotkeyManager.isCapturingNotetakerShortcut.toggle()
-                    } label: {
-                        Text(
-                            hotkeyManager.isCapturingNotetakerShortcut
-                                ? "Press keys… (Esc cancels)"
-                                : ShortcutDisplay.format(
-                                    keyCode: settingsStore.settings.notetakerHotkeyKeyCode,
-                                    modifiers: settingsStore.settings.notetakerHotkeyModifiers
-                                )
-                        )
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(hotkeyManager.isCapturingNotetakerShortcut ? accentBlue : primaryText)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(hotkeyManager.isCapturingNotetakerShortcut ? accentBlue.opacity(0.20) : cardFill)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(hotkeyManager.isCapturingNotetakerShortcut ? accentBlue : cardBorder, lineWidth: 1)
-                                )
-                        )
+                    if settingsStore.settings.notetakerActivationMode == .holdOrToggle {
+                        HStack {
+                            Text("Smart Hold Threshold")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(primaryText)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(settingsStore.settings.notetakerHoldThresholdMs) },
+                                    set: { settingsStore.settings.notetakerHoldThresholdMs = Int($0) }
+                                ),
+                                in: 150...600,
+                                step: 25
+                            )
+                            Text("\(settingsStore.settings.notetakerHoldThresholdMs) ms")
+                                .monospacedDigit()
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                                .frame(width: 54, alignment: .trailing)
+                        }
+                        .padding(.top, 4)
                     }
-                    .buttonStyle(.plain)
-
-                    Button("Reset") {
-                        hotkeyManager.isCapturingNotetakerShortcut = false
-                        settingsStore.settings.notetakerHotkeyKeyCode = UInt16(kVK_ANSI_N)
-                        settingsStore.settings.notetakerHotkeyModifiers = CGEventFlags.maskAlternate.rawValue
-                    }
-                    .buttonStyle(.bordered)
                 }
 
                 Divider().opacity(0.35)
@@ -212,8 +220,48 @@ struct NotetakerTabView: View {
                 }
                 .padding(.vertical, 8)
             } else {
-                VStack(spacing: 8) {
-                    ForEach(notetakerManager.notes) { note in
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(secondaryText)
+                        TextField("Search notes…", text: $localState.searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                        if !localState.searchText.isEmpty {
+                            Button {
+                                localState.searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.60))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    )
+
+                    let query = localState.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let filteredNotes = query.isEmpty
+                        ? notetakerManager.notes
+                        : notetakerManager.notes.filter {
+                            $0.title.localizedCaseInsensitiveContains(query)
+                                || $0.markdownContent.localizedCaseInsensitiveContains(query)
+                                || $0.filename.localizedCaseInsensitiveContains(query)
+                        }
+
+                    if filteredNotes.isEmpty {
+                        Text("No matching notes for \"\(query)\".")
+                            .font(.system(size: 12))
+                            .foregroundStyle(secondaryText)
+                            .padding(.vertical, 8)
+                    } else {
+                        ForEach(filteredNotes) { note in
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(note.title)
@@ -266,6 +314,7 @@ struct NotetakerTabView: View {
                                 .fill(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.35))
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
                         )
+                        }
                     }
                 }
             }

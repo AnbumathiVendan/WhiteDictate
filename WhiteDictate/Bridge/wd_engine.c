@@ -2,6 +2,7 @@
 #include "transcribe.h"
 #include "transcribe/parakeet.h"
 
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,14 @@ struct wd_engine {
     struct transcribe_session * session;
     atomic_bool                 abort_requested;
     bool                        is_streaming;
+    bool                        owns_model;
 };
+
+static pthread_mutex_t           g_cache_mutex        = PTHREAD_MUTEX_INITIALIZER;
+static struct transcribe_model * g_cached_model       = NULL;
+static char *                    g_cached_model_path  = NULL;
+static int                       g_active_borrows     = 0;
+static bool                      g_unload_pending     = false;
 
 static bool wd_abort_cb(void * user_data) {
     wd_engine_t * eng = (wd_engine_t *) user_data;
@@ -41,7 +49,39 @@ static char * wd_strdup_safe(const char * s) {
     return strdup(s);
 }
 
-static wd_engine_t * wd_open_internal(const char * model_path, char * err_buf, int err_buf_len) {
+static void wd_free_cached_locked(void) {
+    if (g_cached_model && g_active_borrows == 0) {
+        transcribe_model_free(g_cached_model);
+        g_cached_model = NULL;
+        free(g_cached_model_path);
+        g_cached_model_path = NULL;
+        g_unload_pending = false;
+    }
+}
+
+bool wd_is_cached_model_loaded(void) {
+    pthread_mutex_lock(&g_cache_mutex);
+    bool loaded = (g_cached_model != NULL);
+    pthread_mutex_unlock(&g_cache_mutex);
+    return loaded;
+}
+
+void wd_unload_cached_model(void) {
+    pthread_mutex_lock(&g_cache_mutex);
+    if (g_cached_model != NULL) {
+        if (g_active_borrows == 0) {
+            wd_free_cached_locked();
+        } else {
+            g_unload_pending = true;
+        }
+    }
+    pthread_mutex_unlock(&g_cache_mutex);
+}
+
+static wd_engine_t * wd_open_internal(const char * model_path,
+                                      bool         cache_model,
+                                      char *       err_buf,
+                                      int          err_buf_len) {
     if (!model_path || !*model_path) {
         if (err_buf && err_buf_len > 0) {
             snprintf(err_buf, (size_t) err_buf_len, "Model path is empty");
@@ -67,6 +107,98 @@ static wd_engine_t * wd_open_internal(const char * model_path, char * err_buf, i
     transcribe_session_params_init(&sess_params);
     sess_params.n_threads = 0;
 
+    if (cache_model) {
+        pthread_mutex_lock(&g_cache_mutex);
+
+        // If a different model was cached and is idle, release it before loading the new one
+        if (g_cached_model != NULL &&
+            (g_cached_model_path == NULL || strcmp(g_cached_model_path, model_path) != 0)) {
+            if (g_active_borrows == 0) {
+                wd_free_cached_locked();
+            }
+        }
+
+        // Fast reuse path if matching cached model is already in memory
+        if (g_cached_model != NULL && g_cached_model_path != NULL &&
+            strcmp(g_cached_model_path, model_path) == 0) {
+            g_active_borrows++;
+            g_unload_pending = false;
+            struct transcribe_model * borrowed = g_cached_model;
+            pthread_mutex_unlock(&g_cache_mutex);
+
+            transcribe_status st = transcribe_session_init(borrowed, &sess_params, &eng->session);
+            if (st != TRANSCRIBE_OK || !eng->session) {
+                pthread_mutex_lock(&g_cache_mutex);
+                if (g_active_borrows > 0) g_active_borrows--;
+                if (g_unload_pending && g_active_borrows == 0) wd_free_cached_locked();
+                pthread_mutex_unlock(&g_cache_mutex);
+
+                if (err_buf && err_buf_len > 0) {
+                    snprintf(err_buf, (size_t) err_buf_len, "Failed to init cached session: %s", transcribe_status_string(st));
+                }
+                free(eng);
+                return NULL;
+            }
+            eng->owns_model = false;
+            transcribe_set_abort_callback(eng->session, wd_abort_cb, eng);
+            return eng;
+        }
+
+        // Otherwise load model if slot is currently empty
+        bool cache_slot_free = (g_cached_model == NULL);
+        pthread_mutex_unlock(&g_cache_mutex);
+
+        if (cache_slot_free) {
+            struct transcribe_model * loaded_model = NULL;
+            transcribe_status mst = transcribe_model_load_file(model_path, &load_params, &loaded_model);
+            if (mst != TRANSCRIBE_OK || !loaded_model) {
+                if (err_buf && err_buf_len > 0) {
+                    snprintf(err_buf, (size_t) err_buf_len, "Failed to open model: %s", transcribe_status_string(mst));
+                }
+                free(eng);
+                return NULL;
+            }
+
+            pthread_mutex_lock(&g_cache_mutex);
+            if (g_cached_model == NULL) {
+                g_cached_model = loaded_model;
+                g_cached_model_path = strdup(model_path);
+                g_active_borrows++;
+                g_unload_pending = false;
+                pthread_mutex_unlock(&g_cache_mutex);
+
+                transcribe_status sst = transcribe_session_init(loaded_model, &sess_params, &eng->session);
+                if (sst != TRANSCRIBE_OK || !eng->session) {
+                    pthread_mutex_lock(&g_cache_mutex);
+                    if (g_active_borrows > 0) g_active_borrows--;
+                    if (g_unload_pending && g_active_borrows == 0) wd_free_cached_locked();
+                    pthread_mutex_unlock(&g_cache_mutex);
+
+                    if (err_buf && err_buf_len > 0) {
+                        snprintf(err_buf, (size_t) err_buf_len, "Failed to init session: %s", transcribe_status_string(sst));
+                    }
+                    free(eng);
+                    return NULL;
+                }
+                eng->owns_model = false;
+                transcribe_set_abort_callback(eng->session, wd_abort_cb, eng);
+                return eng;
+            }
+            pthread_mutex_unlock(&g_cache_mutex);
+            transcribe_model_free(loaded_model);
+        }
+    } else {
+        pthread_mutex_lock(&g_cache_mutex);
+        if (g_cached_model != NULL) {
+            if (g_active_borrows == 0) {
+                wd_free_cached_locked();
+            } else {
+                g_unload_pending = true;
+            }
+        }
+        pthread_mutex_unlock(&g_cache_mutex);
+    }
+
     transcribe_status st = transcribe_open(model_path, &load_params, &sess_params, &eng->session);
     if (st != TRANSCRIBE_OK || !eng->session) {
         if (err_buf && err_buf_len > 0) {
@@ -76,17 +208,19 @@ static wd_engine_t * wd_open_internal(const char * model_path, char * err_buf, i
         return NULL;
     }
 
+    eng->owns_model = true;
     transcribe_set_abort_callback(eng->session, wd_abort_cb, eng);
     return eng;
 }
 
-wd_engine_t * wd_engine_create(const char * model_path,
-                               int32_t      left_ms,
-                               int32_t      chunk_ms,
-                               int32_t      right_ms,
-                               char *       err_buf,
-                               int          err_buf_len) {
-    wd_engine_t * eng = wd_open_internal(model_path, err_buf, err_buf_len);
+wd_engine_t * wd_engine_create_cached(const char * model_path,
+                                      int32_t      left_ms,
+                                      int32_t      chunk_ms,
+                                      int32_t      right_ms,
+                                      bool         cache_model,
+                                      char *       err_buf,
+                                      int          err_buf_len) {
+    wd_engine_t * eng = wd_open_internal(model_path, cache_model, err_buf, err_buf_len);
     if (!eng) {
         return NULL;
     }
@@ -126,8 +260,7 @@ wd_engine_t * wd_engine_create(const char * model_path,
         if (err_buf && err_buf_len > 0) {
             snprintf(err_buf, (size_t) err_buf_len, "Failed to begin stream: %s", transcribe_status_string(st));
         }
-        transcribe_session_free(eng->session);
-        free(eng);
+        wd_engine_destroy(eng);
         return NULL;
     }
 
@@ -135,12 +268,21 @@ wd_engine_t * wd_engine_create(const char * model_path,
     return eng;
 }
 
+wd_engine_t * wd_engine_create(const char * model_path,
+                               int32_t      left_ms,
+                               int32_t      chunk_ms,
+                               int32_t      right_ms,
+                               char *       err_buf,
+                               int          err_buf_len) {
+    return wd_engine_create_cached(model_path, left_ms, chunk_ms, right_ms, false, err_buf, err_buf_len);
+}
+
 bool wd_engine_is_streaming(const wd_engine_t * engine) {
     return engine ? engine->is_streaming : false;
 }
 
 wd_engine_t * wd_offline_create(const char * model_path, char * err_buf, int err_buf_len) {
-    return wd_open_internal(model_path, err_buf, err_buf_len);
+    return wd_open_internal(model_path, false, err_buf, err_buf_len);
 }
 
 int wd_offline_run(wd_engine_t *        engine,
@@ -150,7 +292,7 @@ int wd_offline_run(wd_engine_t *        engine,
                    int32_t              n_vocabulary,
                    char **              out_text,
                    char *               err_buf,
-                   int                  err_buf_len) {
+                   int          err_buf_len) {
     if (!engine || !engine->session || !samples || n_samples <= 0) {
         if (err_buf && err_buf_len > 0) {
             snprintf(err_buf, (size_t) err_buf_len, "Invalid offline transcription arguments");
@@ -263,9 +405,21 @@ void wd_engine_destroy(wd_engine_t * engine) {
     if (!engine) {
         return;
     }
+    bool borrowed = !engine->owns_model;
     if (engine->session) {
         transcribe_session_free(engine->session);
         engine->session = NULL;
     }
     free(engine);
+
+    if (borrowed) {
+        pthread_mutex_lock(&g_cache_mutex);
+        if (g_active_borrows > 0) {
+            g_active_borrows--;
+        }
+        if (g_unload_pending && g_active_borrows == 0) {
+            wd_free_cached_locked();
+        }
+        pthread_mutex_unlock(&g_cache_mutex);
+    }
 }

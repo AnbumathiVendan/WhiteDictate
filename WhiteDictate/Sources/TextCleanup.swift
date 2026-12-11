@@ -160,6 +160,33 @@ enum TextCleanup {
         return dp[n]
     }
 
+    static func applyVoiceSnippets(_ text: String, snippets: [VoiceSnippet]) -> String {
+        let active = snippets
+            .map {
+                VoiceSnippet(
+                    id: $0.id,
+                    trigger: $0.trigger.trimmingCharacters(in: .whitespacesAndNewlines),
+                    expansion: $0.expansion,
+                    isEnabled: $0.isEnabled
+                )
+            }
+            .filter { $0.isEnabled && !$0.trigger.isEmpty && !$0.expansion.isEmpty }
+            .sorted { $0.trigger.count > $1.trigger.count }
+
+        guard !active.isEmpty, !text.isEmpty else { return text }
+
+        var result = text
+        for snippet in active {
+            let escapedTrigger = NSRegularExpression.escapedPattern(for: snippet.trigger)
+            let pattern = "(?i)(?<![A-Za-z0-9_])\(escapedTrigger)(?![A-Za-z0-9_])"
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { continue }
+            let range = NSRange(result.startIndex..<result.endIndex, in: result)
+            let template = NSRegularExpression.escapedTemplate(for: snippet.expansion)
+            result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: template)
+        }
+        return result
+    }
+
     static var isAppleIntelligenceAvailable: Bool {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {

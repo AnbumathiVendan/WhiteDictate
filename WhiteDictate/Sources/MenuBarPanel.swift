@@ -63,6 +63,10 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
                 self?.close()
                 self?.coordinator.toggleOrStartManual()
             },
+            onAIDictate: { [weak self] in
+                self?.close()
+                self?.coordinator.toggleOrStartAIDictation()
+            },
             onNotetaker: { [weak self] in
                 self?.close()
                 self?.coordinator.toggleOrStartNotetaker()
@@ -80,7 +84,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
             }
         )
         let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = NSRect(x: 0, y: 0, width: 376, height: 260)
+        hosting.frame = NSRect(x: 0, y: 0, width: 392, height: 280)
         self.hostingView = hosting
         self.menuItem.view = hosting
         self.menuItem.isEnabled = true
@@ -88,9 +92,10 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
 
     private func updateMenuViewSize(_ size: CGSize) {
         guard size.width > 10, size.height > 10, let hostingView else { return }
-        let target = NSSize(width: 376, height: ceil(size.height))
+        let target = NSSize(width: 392, height: ceil(size.height))
         if hostingView.frame.size != target {
             hostingView.frame = NSRect(origin: .zero, size: target)
+            menu.update()
         }
     }
 
@@ -99,7 +104,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         updateAppearance()
         if let hostingView {
             let fitting = hostingView.fittingSize
-            let target = NSSize(width: 376, height: max(180, ceil(fitting.height)))
+            let target = NSSize(width: 392, height: max(180, ceil(fitting.height)))
             hostingView.frame = NSRect(origin: .zero, size: target)
         }
     }

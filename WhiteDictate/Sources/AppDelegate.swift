@@ -60,6 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeys.onStartRecording = { [weak dictCoordinator] in
             Task { @MainActor in dictCoordinator?.startDictation() }
         }
+        hotkeys.onStartAIDictation = { [weak dictCoordinator] in
+            Task { @MainActor in dictCoordinator?.startAIDictation() }
+        }
         hotkeys.onStopRecording = { [weak dictCoordinator] in
             Task { @MainActor in dictCoordinator?.stopDictation() }
         }
@@ -72,15 +75,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeys.onCancelRecording = { [weak dictCoordinator] in
             Task { @MainActor in dictCoordinator?.cancelDictation() }
         }
+        hotkeys.onTransformClean = { [weak dictCoordinator] in
+            Task { @MainActor in dictCoordinator?.performTextTransform(.transformClean) }
+        }
+        hotkeys.onTransformPrompt = { [weak dictCoordinator] in
+            Task { @MainActor in dictCoordinator?.performTextTransform(.transformPrompt) }
+        }
+        hotkeys.onTransformCustom = { [weak dictCoordinator] in
+            Task { @MainActor in dictCoordinator?.performTextTransform(.transformCustom) }
+        }
+        hotkeys.isSessionBusyProvider = { [weak dictCoordinator] in
+            dictCoordinator?.state != .idle
+        }
         hotkeys.onCapturedShortcut = { [weak settings] target, keyCode, mods in
-            switch target {
-            case .dictation:
-                settings?.settings.hotkeyKeyCode = keyCode
-                settings?.settings.hotkeyModifiers = mods
-            case .notetaker:
-                settings?.settings.notetakerHotkeyKeyCode = keyCode
-                settings?.settings.notetakerHotkeyModifiers = mods
-            }
+            settings?.assignShortcut(target: target, keyCode: keyCode, modifiers: mods)
         }
 
         setupMainMenu()
@@ -123,6 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 updater?.checkForUpdates(userInitiated: false)
             }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.restoreAudioIfNeeded()
+        coordinator?.unloadCachedModelNow()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -177,8 +190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dictateMenuItem = NSMenuItem()
         mainMenu.addItem(dictateMenuItem)
         let dictateMenu = NSMenu(title: "Dictate")
-        let startStopItem = dictateMenu.addItem(withTitle: "Start / Stop Dictation", action: #selector(menuToggleDictation), keyEquivalent: "")
+        let startStopItem = dictateMenu.addItem(withTitle: "Start / Stop Normal Dictation", action: #selector(menuToggleDictation), keyEquivalent: "")
         startStopItem.target = self
+        let startAIItem = dictateMenu.addItem(withTitle: "Start / Stop AI Dictation", action: #selector(menuToggleAIDictation), keyEquivalent: "")
+        startAIItem.target = self
         let startNoteItem = dictateMenu.addItem(withTitle: "Start / Stop Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
         startNoteItem.target = self
         let cancelItem = dictateMenu.addItem(withTitle: "Cancel Recording", action: #selector(menuCancelDictation), keyEquivalent: "")
@@ -207,6 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let aiMenu = NSMenu(title: "AI")
         let openAIItem = aiMenu.addItem(withTitle: "AI Post-Processing…", action: #selector(menuOpenAI), keyEquivalent: "3")
         openAIItem.target = self
+        let openStylesItem = aiMenu.addItem(withTitle: "Custom Styles…", action: #selector(menuOpenCustomStyles), keyEquivalent: "6")
+        openStylesItem.target = self
         aiMenu.addItem(.separator())
         for provider in AIProviderKind.allCases {
             let pItem = aiMenu.addItem(withTitle: "Use \(provider.displayName)", action: #selector(menuSelectAIProvider(_:)), keyEquivalent: "")
@@ -275,9 +292,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenTranscribeFile() { openMainWindow(tab: 3) }
     @objc private func menuOpenHistory() { openMainWindow(tab: 4) }
     @objc private func menuOpenNotetaker() { openMainWindow(tab: 5) }
+    @objc private func menuOpenCustomStyles() { openMainWindow(tab: 6) }
 
     @objc private func menuToggleDictation() {
         coordinator.toggleOrStartManual()
+    }
+
+    @objc private func menuToggleAIDictation() {
+        coordinator.toggleOrStartAIDictation()
     }
 
     @objc private func menuToggleNotetaker() {

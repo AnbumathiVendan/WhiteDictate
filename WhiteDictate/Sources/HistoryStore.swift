@@ -10,8 +10,32 @@ struct TranscriptionEntry: Identifiable, Hashable {
     let finalText: String
 }
 
+struct UsageStats: Equatable {
+    let totalRecordings: Int
+    let totalWords: Int
+    let totalDurationMs: Int
+
+    static let empty = UsageStats(totalRecordings: 0, totalWords: 0, totalDurationMs: 0)
+
+    var formattedDuration: String {
+        let secs = max(0, totalDurationMs / 1000)
+        if secs < 60 {
+            return "\(secs)s"
+        }
+        let mins = secs / 60
+        let rem = secs % 60
+        if mins < 60 {
+            return rem > 0 ? "\(mins)m \(rem)s" : "\(mins)m"
+        }
+        let hrs = mins / 60
+        let remMins = mins % 60
+        return "\(hrs)h \(remMins)m"
+    }
+}
+
 final class HistoryStore: ObservableObject {
     @Published private(set) var entries: [TranscriptionEntry] = []
+    @Published private(set) var usageStats: UsageStats = .empty
 
     let recordingsDir: URL
     private let dbURL: URL
@@ -81,8 +105,31 @@ final class HistoryStore: ObservableObject {
             }
             sqlite3_finalize(stmt)
 
+            var statsCount = 0
+            var statsWords = 0
+            var statsDurationMs = 0
+            let statsQuery = "SELECT duration_ms, final_text FROM transcriptions;"
+            var statsStmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, statsQuery, -1, &statsStmt, nil) == SQLITE_OK {
+                while sqlite3_step(statsStmt) == SQLITE_ROW {
+                    statsCount += 1
+                    statsDurationMs += Int(sqlite3_column_int(statsStmt, 0))
+                    if let cText = sqlite3_column_text(statsStmt, 1) {
+                        let text = String(cString: cText)
+                        statsWords += text.split(whereSeparator: { $0.isWhitespace }).count
+                    }
+                }
+            }
+            sqlite3_finalize(statsStmt)
+            let computedStats = UsageStats(
+                totalRecordings: statsCount,
+                totalWords: statsWords,
+                totalDurationMs: statsDurationMs
+            )
+
             DispatchQueue.main.async {
                 self.entries = list
+                self.usageStats = computedStats
             }
         }
     }
@@ -180,6 +227,21 @@ final class HistoryStore: ObservableObject {
                 sqlite3_step(delStmt)
             }
             sqlite3_finalize(delStmt)
+        }
+    }
+
+    func updateFinalText(id: Int64, finalText: String) {
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let upd = "UPDATE transcriptions SET final_text = ? WHERE id = ?;"
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, upd, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, finalText, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                sqlite3_bind_int64(stmt, 2, id)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
+            self.reload()
         }
     }
 

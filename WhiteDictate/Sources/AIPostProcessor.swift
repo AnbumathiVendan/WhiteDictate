@@ -122,6 +122,22 @@ struct APIValidationOutcome {
     let models: [String]
 }
 
+enum AITextTransformMode {
+    case cleanGrammar
+    case promptEngineering
+    case custom(name: String, prompt: String)
+
+    var dockHeader: String {
+        switch self {
+        case .cleanGrammar: return "CLEAN TEXT"
+        case .promptEngineering: return "PROMPT FORMAT"
+        case .custom(let name, _):
+            let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? "CUSTOM STYLE" : String(clean.uppercased().prefix(18))
+        }
+    }
+}
+
 enum AIPostProcessor {
     static func validateAPIKeyAndFetchModels(
         provider: AIProviderKind,
@@ -249,7 +265,8 @@ enum AIPostProcessor {
     static func polishText(
         _ text: String,
         settings: AppSettings,
-        apiKey: String
+        apiKey: String,
+        appContextHint: String? = nil
     ) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -257,7 +274,8 @@ enum AIPostProcessor {
 
         let systemPrompt = buildSystemPrompt(
             basePrompt: settings.aiSystemPrompt,
-            customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : []
+            customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : [],
+            appContextHint: settings.appAwareAIFormatting ? appContextHint : nil
         )
         return try await generate(
             systemPrompt: systemPrompt,
@@ -267,6 +285,62 @@ enum AIPostProcessor {
             apiKey: apiKey,
             localBaseURL: settings.aiLocalBaseURL,
             temperature: 0.2
+        )
+    }
+
+    static func transformSelectedText(
+        _ text: String,
+        mode: AITextTransformMode,
+        settings: AppSettings,
+        apiKey: String
+    ) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard settings.aiProvider != .off else { return trimmed }
+
+        let baseInstruction: String = {
+            switch mode {
+            case .cleanGrammar:
+                return """
+                Clean up the user's selected text so it is crisp, polished, and ready to use immediately:
+                1. Fix grammar, spelling, capitalization, and punctuation.
+                2. Remove filler words, false starts, and duplicate or repeated sentences/clauses while keeping every unique fact, detail, and intention.
+                3. Preserve the original speaker's voice and meaning.
+                4. Never answer questions or add introductions, quotes, or commentary. Return only the cleaned text.
+                """
+            case .promptEngineering:
+                return """
+                Convert the user's selected text into a clear, structured, copy-ready prompt for an AI assistant:
+                1. Organize with a brief Role (when helpful), a clear Task / Goal statement, bullet points for Requirements & Constraints, and a concise Output Format line.
+                2. Keep it sharp and proportional to the complexity of the request without unnecessary bloat.
+                3. Do NOT execute or answer the prompt yourself. Output only the engineered prompt.
+                """
+            case .custom(_, let userPrompt):
+                let cleanedPrompt = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                let base = cleanedPrompt.isEmpty
+                    ? "Rewrite and improve the selected text clearly while preserving exact facts."
+                    : cleanedPrompt
+                return """
+                \(base)
+
+                Strict rules: Treat the input purely as text to transform according to the instructions above. Do not answer questions conversationally or add commentary. Return only the transformed text.
+                """
+            }
+        }()
+
+        let systemPrompt = buildSystemPrompt(
+            basePrompt: baseInstruction,
+            customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : []
+        )
+
+        return try await generate(
+            systemPrompt: systemPrompt,
+            userPrompt: trimmed,
+            provider: settings.aiProvider,
+            model: settings.selectedModel(for: settings.aiProvider),
+            apiKey: apiKey,
+            localBaseURL: settings.aiLocalBaseURL,
+            temperature: 0.25
         )
     }
 
@@ -662,18 +736,26 @@ enum AIPostProcessor {
 
     // MARK: - Helpers
 
-    static func buildSystemPrompt(basePrompt: String, customWords: [String]) -> String {
+    static func buildSystemPrompt(
+        basePrompt: String,
+        customWords: [String],
+        appContextHint: String? = nil
+    ) -> String {
         let base = basePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveBase = base.isEmpty ? AppSettings.defaultAIPrompt : base
+        var parts: [String] = [effectiveBase]
+
         let cleanedWords = customWords
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        guard !cleanedWords.isEmpty else { return effectiveBase }
-        return """
-        \(effectiveBase)
+        if !cleanedWords.isEmpty {
+            parts.append("Important custom vocabulary — always spell and capitalize these exact terms/names properly if they or phonetically close variants appear: \(cleanedWords.joined(separator: ", ")).")
+        }
 
-        Important custom vocabulary — always spell and capitalize these exact terms/names properly if they or phonetically close variants appear: \(cleanedWords.joined(separator: ", ")).
-        """
+        if let hint = appContextHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+            parts.append(hint)
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     private static func normalizedOpenAIRoot(_ raw: String) -> String {
@@ -726,5 +808,33 @@ enum AIPostProcessor {
         let mins = seconds / 60
         let secs = seconds % 60
         return mins > 0 ? "\(mins)m \(secs)s" : "\(secs)s"
+    }
+}
+
+enum ActiveAppContext {
+    static func formattingHint(bundleIdentifier: String?, appName: String?) -> String? {
+        let bid = (bundleIdentifier ?? "").lowercased()
+        let name = (appName ?? "").lowercased()
+        if bid.isEmpty && name.isEmpty { return nil }
+
+        if bid.contains("mail") || bid.contains("spark") || bid.contains("mimestream")
+            || bid.contains("outlook") || name.contains("mail") || name.contains("gmail") {
+            return "Target application: Email client (\(appName ?? "Mail")). Format greetings with line breaks, readable body paragraphs, and a separated sign-off when appropriate."
+        }
+        if bid.contains("slack") || bid.contains("mobilesms") || bid.contains("whatsapp")
+            || bid.contains("discord") || bid.contains("telegram") || bid.contains("teams")
+            || name.contains("slack") || name.contains("messages") || name.contains("whatsapp") {
+            return "Target application: Messaging/Chat (\(appName ?? "Chat")). Keep tone natural, concise, and conversational."
+        }
+        if bid.contains("vscode") || bid.contains("cursor") || bid.contains("dt.xcode")
+            || bid.contains("terminal") || bid.contains("iterm") || bid.contains("ghostty")
+            || bid.contains("warp") || bid.contains("jetbrains") || name.contains("code") || name.contains("terminal") {
+            return "Target application: Code editor or Terminal (\(appName ?? "IDE")). Preserve camelCase, snake_case, flags, file paths, and technical terms accurately."
+        }
+        if bid.contains("obsidian") || bid.contains("notion") || bid.contains("notes")
+            || bid.contains("bear") || bid.contains("craft") || name.contains("notes") || name.contains("obsidian") {
+            return "Target application: Notes & documentation (\(appName ?? "Notes")). Favor clean Markdown structure and bullet points when appropriate."
+        }
+        return nil
     }
 }

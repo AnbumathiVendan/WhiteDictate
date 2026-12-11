@@ -1,6 +1,10 @@
 const REPO = "AnbumathiVendan/WhiteDictate";
 const LATEST_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
+const FALLBACK_VERSION = "1.1.0";
+const FALLBACK_TAG = `v${FALLBACK_VERSION}`;
+const FALLBACK_DMG_URL = `https://github.com/${REPO}/releases/download/${FALLBACK_TAG}/WhiteDictate-${FALLBACK_VERSION}-macOS-arm64.dmg`;
+const FALLBACK_ZIP_URL = `https://github.com/${REPO}/releases/download/${FALLBACK_TAG}/WhiteDictate-${FALLBACK_VERSION}-macOS-arm64.zip`;
 
 async function hydrateLatestRelease() {
   const versionPill = document.getElementById("version-pill");
@@ -14,6 +18,7 @@ async function hydrateLatestRelease() {
 
   try {
     const res = await fetch(LATEST_API, {
+      cache: "no-store",
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!res.ok) {
@@ -49,10 +54,12 @@ async function hydrateLatestRelease() {
     const body = (rel.body || "").trim();
     releaseNotes.textContent = body || "Automated macOS Apple Silicon release built via GitHub Actions.";
   } catch {
-    versionPill.textContent = "macOS Apple Silicon • Open Source";
-    dmgBtn.href = "https://github.com/AnbumathiVendan/WhiteDictate/releases/latest/download/WhiteDictate-macOS-arm64.dmg";
-    zipBtn.href = "https://github.com/AnbumathiVendan/WhiteDictate/releases/latest/download/WhiteDictate-macOS-arm64.zip";
-    releaseTitle.textContent = "Latest Release";
+    versionPill.textContent = `Latest ${FALLBACK_TAG} • Apple Silicon macOS`;
+    dmgBtn.href = FALLBACK_DMG_URL;
+    dmgLabel.textContent = `Download ${FALLBACK_TAG} (.dmg)`;
+    zipBtn.href = FALLBACK_ZIP_URL;
+    zipLabel.textContent = `Download ${FALLBACK_TAG} (.zip)`;
+    releaseTitle.textContent = `WhiteDictate ${FALLBACK_TAG}`;
     releaseNotes.textContent =
       "Download the latest macOS Apple Silicon build above, or view all releases on GitHub.";
   }

@@ -5,9 +5,14 @@ import SwiftUI
 final class OverlayViewModel: ObservableObject {
     @Published var isVisible = false
     @Published var sessionKind: RecordingSessionKind = .dictation
+    @Published var customHeaderText: String?
     @Published var isLoadingModel = false
     @Published var isFinalizing = false
     @Published var isPolishingAI = false
+    @Published var isNoteReviewing = false
+    @Published var noteReviewContent = ""
+    @Published var noteReviewError: String?
+    @Published var showDeleteConfirmation = false
     @Published var elapsedSeconds: Int = 0
     @Published var savedBadgeText: String?
     @Published var waveformBars: [CGFloat] = Array(repeating: 0.14, count: 9)
@@ -30,6 +35,8 @@ struct OverlayView: View {
 
     let onCancel: () -> Void
     let onStop: () -> Void
+    let onSaveNote: () -> Void
+    let onDeleteNote: () -> Void
     let onSizeChanged: (CGSize) -> Void
 
     private let accentCyan = Color(red: 0.18, green: 0.88, blue: 0.98)
@@ -45,7 +52,7 @@ struct OverlayView: View {
     }
 
     private var showTranscriptDrawer: Bool {
-        (viewModel.hasTranscriptText || viewModel.errorMessage != nil) && viewModel.savedBadgeText == nil
+        !viewModel.isNoteReviewing && (viewModel.hasTranscriptText || viewModel.errorMessage != nil) && viewModel.savedBadgeText == nil
     }
 
     private var dictateMono: Color {
@@ -60,13 +67,30 @@ struct OverlayView: View {
     }
 
     private var dockWidth: CGFloat {
-        if viewModel.savedBadgeText != nil { return 316 }
-        return showTranscriptDrawer ? 440 : 316
+        if viewModel.isNoteReviewing { return 460 }
+        if viewModel.savedBadgeText != nil { return 324 }
+        return showTranscriptDrawer ? 440 : 324
     }
 
     var body: some View {
         VStack(spacing: 8) {
-            if showTranscriptDrawer {
+            if viewModel.isNoteReviewing {
+                noteReviewCard
+                    .frame(width: dockWidth)
+                    .background(
+                        ZStack {
+                            ModernGlassBackground(isDark: isDark, cornerRadius: 16)
+                            palette.surfaceTint
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(dockBorderGradient, lineWidth: 1.15)
+                    )
+                    .shadow(color: palette.shadowColor, radius: 18, x: 0, y: 6)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if showTranscriptDrawer {
                 transcriptDrawer
                     .frame(width: dockWidth)
                     .background(
@@ -84,21 +108,23 @@ struct OverlayView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            dockBar
-                .frame(width: dockWidth)
-                .background(
-                    ZStack {
-                        ModernGlassBackground(isDark: isDark, cornerRadius: 16)
-                        palette.surfaceTint
-                    }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(dockBorderGradient, lineWidth: 1.15)
-                )
-                .shadow(color: activeAccent.opacity(isDark ? 0.22 : 0.16), radius: 14, x: 0, y: 5)
-                .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 6)
+            if !viewModel.isNoteReviewing {
+                dockBar
+                    .frame(width: dockWidth)
+                    .background(
+                        ZStack {
+                            ModernGlassBackground(isDark: isDark, cornerRadius: 16)
+                            palette.surfaceTint
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(dockBorderGradient, lineWidth: 1.15)
+                    )
+                    .shadow(color: activeAccent.opacity(isDark ? 0.22 : 0.16), radius: 14, x: 0, y: 5)
+                    .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 6)
+            }
         }
         .padding(20)
         .background(
@@ -112,6 +138,8 @@ struct OverlayView: View {
         )
         .preferredColorScheme(isDark ? .dark : .light)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: showTranscriptDrawer)
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: viewModel.isNoteReviewing)
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: viewModel.showDeleteConfirmation)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: dockWidth)
         .onAppear {
             withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
@@ -121,7 +149,7 @@ struct OverlayView: View {
     }
 
     private var dockBorderGradient: LinearGradient {
-        if viewModel.sessionKind == .dictation && viewModel.savedBadgeText == nil {
+        if viewModel.sessionKind.isDictation && viewModel.savedBadgeText == nil {
             return LinearGradient(
                 colors: isDark
                     ? [Color.white.opacity(0.45), Color.white.opacity(0.12), Color.white.opacity(0.28)]
@@ -139,6 +167,150 @@ struct OverlayView: View {
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
+    }
+
+    private var noteReviewCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                emblemIndicator
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("NOTETAKER PREVIEW")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.5)
+                        .foregroundStyle(noteAmber)
+                    Text("Review and edit Markdown before saving")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.secondaryText)
+                }
+
+                Spacer()
+
+                Text("\(viewModel.noteReviewContent.split { $0.isWhitespace }.count) words")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(palette.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule(style: .continuous).fill(palette.cardBackground))
+            }
+
+            if let noteErr = viewModel.noteReviewError {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                    Text(noteErr)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.primaryText)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.orange.opacity(isDark ? 0.16 : 0.12))
+                )
+            }
+
+            TextEditor(text: $viewModel.noteReviewContent)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(palette.primaryText)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(minHeight: 132, maxHeight: 200)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.68))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 1)
+                        )
+                )
+
+            if viewModel.showDeleteConfirmation {
+                HStack(spacing: 8) {
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(red: 0.96, green: 0.36, blue: 0.36))
+                    Text("Discard this note permanently?")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(palette.primaryText)
+                    Spacer()
+                    Button("Keep Editing") {
+                        viewModel.showDeleteConfirmation = false
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut(.escape, modifiers: [])
+
+                    Button("Discard") {
+                        onDeleteNote()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(red: 0.90, green: 0.28, blue: 0.28))
+                    .controlSize(.small)
+                    .keyboardShortcut(.return, modifiers: .command)
+                }
+                .padding(9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.red.opacity(isDark ? 0.14 : 0.08))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
+                        )
+                )
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.showDeleteConfirmation = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Delete")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("⌘⌫")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .opacity(0.65)
+                        }
+                        .foregroundStyle(isDark ? Color(red: 1.0, green: 0.50, blue: 0.50) : Color(red: 0.78, green: 0.16, blue: 0.16))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.delete, modifiers: .command)
+
+                    Spacer()
+
+                    Button(action: onSaveNote) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("Save Note")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("⌘⏎")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .opacity(0.65)
+                        }
+                        .foregroundStyle(isDark ? Color.black : Color.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isDark ? Color.white : Color(white: 0.12))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+        }
+        .padding(14)
     }
 
     @ViewBuilder
@@ -243,7 +415,7 @@ struct OverlayView: View {
                     .buttonStyle(.plain)
                     .onHover { hovering in viewModel.isHoveringDone = hovering }
                     .help(viewModel.sessionKind == .notetaker ? "Finish & Save Note" : "Finish & Paste")
-                    .disabled(viewModel.isFinalizing)
+                    .disabled(viewModel.isFinalizing || viewModel.isPolishingAI)
 
                     Button(action: onCancel) {
                         Image(systemName: "xmark")
@@ -266,7 +438,7 @@ struct OverlayView: View {
     }
 
     private var emblemIndicator: some View {
-        let iconColor: Color = (viewModel.sessionKind == .dictation && viewModel.savedBadgeText == nil)
+        let iconColor: Color = (viewModel.sessionKind.isDictation && viewModel.savedBadgeText == nil)
             ? Color.white
             : activeAccent
         return ZStack {
@@ -311,11 +483,25 @@ struct OverlayView: View {
         if let badge = viewModel.savedBadgeText {
             return badge.hasPrefix("Copied") ? "doc.on.clipboard" : "checkmark"
         }
-        return viewModel.sessionKind == .notetaker ? "note.text" : "waveform"
+        if viewModel.customHeaderText != nil {
+            return "wand.and.stars"
+        }
+        switch viewModel.sessionKind {
+        case .dictation: return "waveform"
+        case .aiDictation: return "sparkles"
+        case .notetaker: return "note.text"
+        }
     }
 
     private var modeHeaderText: String {
-        return viewModel.sessionKind == .notetaker ? "NOTETAKER" : "DICTATE"
+        if let custom = viewModel.customHeaderText, !custom.isEmpty {
+            return custom
+        }
+        switch viewModel.sessionKind {
+        case .dictation: return "DICTATE"
+        case .aiDictation: return "AI DICTATE"
+        case .notetaker: return "NOTETAKER"
+        }
     }
 
     private var statusSubtitleText: String {

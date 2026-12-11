@@ -54,6 +54,7 @@ struct MainAppWindowView: View {
                     modelManager: modelManager,
                     hotkeyManager: hotkeyManager,
                     secretsStore: secretsStore,
+                    notetakerManager: notetakerManager,
                     localState: navigation.welcomeState,
                     onFinish: {
                         withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
@@ -77,13 +78,13 @@ struct MainAppWindowView: View {
                     navigation: navigation,
                     localState: navigation.settingsLocalState
                 )
+                .tint(accentBlue)
                 .transition(.opacity.combined(with: .scale(scale: 1.01)))
             }
         }
         .frame(minWidth: 680, minHeight: 500)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(isDark ? .dark : .light)
-        .tint(accentBlue)
     }
 }
 
@@ -132,13 +133,18 @@ final class SettingsWindowLocalState: ObservableObject {
     @Published var inputDevices: [AudioInputDevice] = []
     @Published var searchText = ""
     @Published var newCustomWord = ""
+    @Published var newSnippetTrigger = ""
+    @Published var newSnippetExpansion = ""
     @Published var isDropTargeted = false
     @Published var copiedTranscript = false
     @Published var copiedHistoryEntryID: Int64?
+    @Published var polishingEntryID: Int64?
+    @Published var historyAIError: String?
     @Published var showPruneConfirmAlert = false
     @Published var customURLText = ""
     let audioHelper = HistoryAudioPlayer()
     let aiState = AITabLocalState()
+    let customStylesState = CustomStylesLocalState()
     let notetakerState = NotetakerTabLocalState()
 }
 
@@ -469,6 +475,7 @@ struct SettingsWindowView: View {
             sidebarButton(tag: 0, title: "General", icon: "slider.horizontal.3")
             sidebarButton(tag: 1, title: "Models", icon: "cpu")
             sidebarButton(tag: 2, title: "AI", icon: "sparkles")
+            sidebarButton(tag: 6, title: "Custom Styles", icon: "wand.and.stars")
             sidebarButton(tag: 3, title: "Transcribe File", icon: "doc.badge.plus")
             sidebarButton(tag: 4, title: "History", icon: "clock.arrow.circlepath")
 
@@ -745,6 +752,7 @@ struct SettingsWindowView: View {
             AITabView(
                 settingsStore: settingsStore,
                 secretsStore: secretsStore,
+                hotkeyManager: hotkeyManager,
                 localState: localState.aiState,
                 isDark: isDark
             )
@@ -760,6 +768,19 @@ struct SettingsWindowView: View {
                 hotkeyManager: hotkeyManager,
                 localState: localState.notetakerState,
                 isDark: isDark
+            )
+        case 6:
+            CustomStylesTabView(
+                settingsStore: settingsStore,
+                secretsStore: secretsStore,
+                hotkeyManager: hotkeyManager,
+                localState: localState.customStylesState,
+                isDark: isDark,
+                onOpenAITab: {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        navigation.selectedTab = 2
+                    }
+                }
             )
         default:
             generalSettingsTab
@@ -793,61 +814,35 @@ struct SettingsWindowView: View {
                 }
 
                 glassSection(title: "Hotkey & Activation") {
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("Dictation Shortcut")
-                                .font(.system(size: 13))
-                                .foregroundStyle(primaryText)
-                            Spacer()
-                            Button {
-                                hotkeyManager.isCapturingShortcut.toggle()
-                            } label: {
-                                Text(
-                                    hotkeyManager.isCapturingShortcut
-                                        ? "Press keys… (Esc cancels)"
-                                        : ShortcutDisplay.format(
-                                            keyCode: settingsStore.settings.hotkeyKeyCode,
-                                            modifiers: settingsStore.settings.hotkeyModifiers
-                                        )
-                                )
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(hotkeyManager.isCapturingShortcut ? accentBlue : primaryText)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(hotkeyManager.isCapturingShortcut ? accentBlue.opacity(0.20) : cardFill)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .strokeBorder(hotkeyManager.isCapturingShortcut ? accentBlue : cardBorder, lineWidth: 1)
-                                        )
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .help("Click to change hotkey")
-
-                            Button("Reset") {
-                                hotkeyManager.isCapturingShortcut = false
-                                settingsStore.settings.hotkeyKeyCode = UInt16(kVK_ANSI_Q)
-                                settingsStore.settings.hotkeyModifiers = AppSettings.defaultModifiers
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                    VStack(alignment: .leading, spacing: 12) {
+                        ShortcutCaptureRow(
+                            settingsStore: settingsStore,
+                            hotkeyManager: hotkeyManager,
+                            target: .dictation,
+                            title: "Normal Dictation Shortcut (No AI)",
+                            subtitle: "Direct speech-to-text keeping original wording. AI Dictation (\(ShortcutDisplay.format(keyCode: settingsStore.settings.aiHotkeyKeyCode, modifiers: settingsStore.settings.aiHotkeyModifiers))) is set in AI.",
+                            isDark: isDark
+                        )
 
                         Divider().opacity(0.35)
 
-                        HStack {
-                            Text("Activation Mode")
-                                .font(.system(size: 13))
-                                .foregroundStyle(primaryText)
-                            Spacer()
-                            Picker("", selection: $settingsStore.settings.activationMode) {
-                                ForEach(ActivationMode.allCases) { mode in
-                                    Text(mode.displayName).tag(mode)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("Dictation Activation Mode")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(primaryText)
+                                Spacer()
+                                Picker("", selection: $settingsStore.settings.activationMode) {
+                                    ForEach(ActivationMode.allCases) { mode in
+                                        Text(mode.displayName).tag(mode)
+                                    }
                                 }
+                                .labelsHidden()
+                                .frame(width: 240)
                             }
-                            .labelsHidden()
-                            .frame(width: 240)
+                            Text(settingsStore.settings.activationMode.explanation)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
                         }
 
                         if settingsStore.settings.activationMode == .holdOrToggle {
@@ -941,6 +936,107 @@ struct SettingsWindowView: View {
                     }
                 }
 
+                glassSection(title: "Voice Snippets (Text Expanders)") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Speak a trigger phrase anywhere in dictation to expand it automatically (works in Normal & AI Dictation).")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(secondaryText)
+
+                        HStack(spacing: 8) {
+                            TextField("Trigger (e.g. my email)", text: $localState.newSnippetTrigger)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(width: 170)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.65))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                                )
+
+                            TextField("Expands to (e.g. anbu@example.com)", text: $localState.newSnippetExpansion)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.65))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                                )
+                                .onSubmit { addVoiceSnippet() }
+
+                            Button {
+                                addVoiceSnippet()
+                            } label: {
+                                Label("Add", systemImage: "plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accentBlue)
+                            .disabled(
+                                localState.newSnippetTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || localState.newSnippetExpansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            )
+                        }
+
+                        if !settingsStore.settings.voiceSnippets.isEmpty {
+                            VStack(spacing: 6) {
+                                ForEach(settingsStore.settings.voiceSnippets) { snippet in
+                                    HStack(spacing: 8) {
+                                        Toggle(
+                                            "",
+                                            isOn: Binding(
+                                                get: { snippet.isEnabled },
+                                                set: { enabled in
+                                                    if let idx = settingsStore.settings.voiceSnippets.firstIndex(where: { $0.id == snippet.id }) {
+                                                        settingsStore.settings.voiceSnippets[idx].isEnabled = enabled
+                                                    }
+                                                }
+                                            )
+                                        )
+                                        .labelsHidden()
+                                        .controlSize(.small)
+
+                                        Text("\"\(snippet.trigger)\"")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(snippet.isEnabled ? primaryText : secondaryText)
+
+                                        Image(systemName: "arrow.right")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(secondaryText)
+
+                                        Text(snippet.expansion)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(snippet.isEnabled ? primaryText.opacity(0.85) : secondaryText)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+
+                                        Spacer()
+
+                                        Button {
+                                            settingsStore.settings.voiceSnippets.removeAll { $0.id == snippet.id }
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.red.opacity(0.85))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Delete snippet")
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.45))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 glassSection(title: "Recordings & Storage") {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("Save WAV audio recordings", isOn: $settingsStore.settings.saveRecordings)
@@ -1016,6 +1112,47 @@ struct SettingsWindowView: View {
 
                         Divider().opacity(0.35)
 
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text("Unload Model After Use")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(primaryText)
+
+                                Text(coordinator.isModelCachedInMemory ? "Loaded in RAM" : "Unloaded")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(coordinator.isModelCachedInMemory ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(coordinator.isModelCachedInMemory ? Color.green.opacity(isDark ? 0.18 : 0.12) : cardFill)
+                                    )
+
+                                Spacer()
+
+                                if coordinator.isModelCachedInMemory {
+                                    Button("Unload Now") {
+                                        coordinator.unloadCachedModelNow()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+
+                                Picker("", selection: $settingsStore.settings.modelKeepAlivePolicy) {
+                                    ForEach(ModelKeepAlivePolicy.allCases) { policy in
+                                        Text(policy.displayName).tag(policy)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 190)
+                            }
+                            Text(settingsStore.settings.modelKeepAlivePolicy.explanation)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                        }
+
+                        Divider().opacity(0.35)
+
                         HStack {
                             Text("Microphone")
                                 .font(.system(size: 13))
@@ -1044,6 +1181,14 @@ struct SettingsWindowView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         Toggle("Remove filler words (um, uh, er…)", isOn: $settingsStore.settings.removeFillerWords)
+                            .font(.system(size: 13))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Toggle("Mute system audio while dictating (unmutes when done)", isOn: $settingsStore.settings.autoPauseMediaWhileDictating)
+                            .font(.system(size: 13))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Toggle("Play subtle sound cue when starting & stopping recording", isOn: $settingsStore.settings.playRecordingSounds)
                             .font(.system(size: 13))
                             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1739,6 +1884,24 @@ struct SettingsWindowView: View {
             }
             .padding(.top, 18)
 
+            HStack(spacing: 10) {
+                usageStatCard(
+                    title: "Recordings",
+                    value: "\(historyStore.usageStats.totalRecordings)",
+                    icon: "mic.fill"
+                )
+                usageStatCard(
+                    title: "Words Dictated",
+                    value: historyStore.usageStats.totalWords.formatted(),
+                    icon: "text.word.spacing"
+                )
+                usageStatCard(
+                    title: "Speaking Time",
+                    value: historyStore.usageStats.formattedDuration,
+                    icon: "clock.fill"
+                )
+            }
+
             HStack {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(secondaryText)
@@ -1768,6 +1931,25 @@ struct SettingsWindowView: View {
 
             let filtered = historyStore.entries.filter {
                 localState.searchText.isEmpty || $0.finalText.localizedCaseInsensitiveContains(localState.searchText)
+            }
+
+            if let histErr = localState.historyAIError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(histErr)
+                        .font(.system(size: 12))
+                        .foregroundStyle(primaryText)
+                    Spacer()
+                    Button("Dismiss") { localState.historyAIError = nil }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.orange.opacity(isDark ? 0.15 : 0.10))
+                )
             }
 
             if filtered.isEmpty {
@@ -1820,6 +2002,28 @@ struct SettingsWindowView: View {
                                         .buttonStyle(.plain)
                                         .help(audioHelper.playingEntryID == entry.id ? "Stop playback" : "Play recording")
                                     }
+
+                                    Button {
+                                        polishHistoryEntry(entry)
+                                    } label: {
+                                        Group {
+                                            if localState.polishingEntryID == entry.id {
+                                                ProgressView().controlSize(.small)
+                                            } else {
+                                                Image(systemName: "sparkles")
+                                                    .font(.system(size: 15, weight: .medium))
+                                                    .foregroundStyle(AIPostProcessor.isProviderReady(settings: settingsStore.settings, secrets: secretsStore) ? accentBlue : secondaryText)
+                                            }
+                                        }
+                                        .frame(width: 34, height: 34)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(localState.polishingEntryID != nil)
+                                    .help("Polish with AI & Copy")
 
                                     Button {
                                         NSPasteboard.general.clearContents()
@@ -1883,6 +2087,89 @@ struct SettingsWindowView: View {
     }
 
     // MARK: - Helpers
+
+    private func usageStatCard(title: String, value: String, icon: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(accentBlue)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accentBlue.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value)
+                    .font(.system(size: 14.5, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(primaryText)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(secondaryText)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(cardFill)
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        )
+    }
+
+    private func addVoiceSnippet() {
+        let trigger = localState.newSnippetTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expansion = localState.newSnippetExpansion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trigger.isEmpty, !expansion.isEmpty else { return }
+
+        if let existingIdx = settingsStore.settings.voiceSnippets.firstIndex(where: {
+            $0.trigger.caseInsensitiveCompare(trigger) == .orderedSame
+        }) {
+            settingsStore.settings.voiceSnippets[existingIdx].expansion = expansion
+            settingsStore.settings.voiceSnippets[existingIdx].isEnabled = true
+        } else {
+            settingsStore.settings.voiceSnippets.append(VoiceSnippet(trigger: trigger, expansion: expansion))
+        }
+        localState.newSnippetTrigger = ""
+        localState.newSnippetExpansion = ""
+    }
+
+    private func polishHistoryEntry(_ entry: TranscriptionEntry) {
+        let settings = settingsStore.settings
+        guard AIPostProcessor.isProviderReady(settings: settings, secrets: secretsStore) else {
+            localState.historyAIError = settings.aiProvider == .off
+                ? "Select an AI provider in the AI tab first."
+                : "Configure \(settings.aiProvider.displayName) in the AI tab first."
+            return
+        }
+
+        localState.historyAIError = nil
+        localState.polishingEntryID = entry.id
+        let apiKey = secretsStore.apiKey(for: settings.aiProvider)
+
+        Task {
+            do {
+                let polished = try await AIPostProcessor.polishText(entry.finalText, settings: settings, apiKey: apiKey)
+                await MainActor.run {
+                    localState.polishingEntryID = nil
+                    guard !polished.isEmpty else { return }
+                    historyStore.updateFinalText(id: entry.id, finalText: polished)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(polished, forType: .string)
+                    localState.copiedHistoryEntryID = entry.id
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        if localState.copiedHistoryEntryID == entry.id {
+                            localState.copiedHistoryEntryID = nil
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    localState.polishingEntryID = nil
+                    localState.historyAIError = "\(settings.aiProvider.shortName): \(error.localizedDescription)"
+                }
+            }
+        }
+    }
 
     private func addCustomWord() {
         let parts = localState.newCustomWord

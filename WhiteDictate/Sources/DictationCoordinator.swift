@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -5,11 +6,26 @@ enum DictationState: Equatable {
     case idle
     case recording
     case finalizing
+    case noteReview
+    case transformingText
 }
 
 enum RecordingSessionKind: Equatable {
     case dictation
+    case aiDictation
     case notetaker
+
+    var isDictation: Bool {
+        self == .dictation || self == .aiDictation
+    }
+}
+
+private struct PendingNoteDraft {
+    let title: String
+    let rawText: String
+    let samples: [Float]
+    let durationMs: Int
+    let recordedAt: Date
 }
 
 private final class StreamSharedState: @unchecked Sendable {
@@ -100,13 +116,16 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var state: DictationState = .idle
     @Published private(set) var sessionKind: RecordingSessionKind = .dictation
     @Published private(set) var lastError: String?
+    @Published private(set) var isModelCachedInMemory: Bool = false
 
     let overlayViewModel = OverlayViewModel()
     private lazy var overlayController = OverlayPanelController(
         viewModel: overlayViewModel,
         settingsStore: settingsStore,
         onCancel: { [weak self] in self?.cancelDictation() },
-        onStop: { [weak self] in self?.stopDictation() }
+        onStop: { [weak self] in self?.stopDictation() },
+        onSaveNote: { [weak self] in self?.saveReviewedNote() },
+        onDeleteNote: { [weak self] in self?.confirmDeleteReviewedNote() }
     )
 
     private let settingsStore: SettingsStore
@@ -118,9 +137,16 @@ final class DictationCoordinator: ObservableObject {
 
     private let inferenceQueue = DispatchQueue(label: "com.anbu.whitedictate.inference", qos: .userInitiated)
     private let streamState = StreamSharedState()
+    private let mediaPauser = MediaPlaybackPauser()
+    private var activeAppContextHint: String?
     private var pendingRecordedSamples: [Float] = []
+    private var pendingNoteDraft: PendingNoteDraft?
     private var recordingStartDate = Date()
     private var elapsedTimer: Timer?
+    private var modelUnloadTimer: Timer?
+    private var cancellables: Set<AnyCancellable> = []
+    private var lastObservedModelPath: String
+    private var lastObservedKeepAlive: ModelKeepAlivePolicy
 
     init(
         settingsStore: SettingsStore,
@@ -134,6 +160,27 @@ final class DictationCoordinator: ObservableObject {
         self.hotkeyManager = hotkeyManager
         self.secretsStore = secretsStore
         self.notetakerManager = notetakerManager
+        self.lastObservedModelPath = settingsStore.settings.modelPath
+        self.lastObservedKeepAlive = settingsStore.settings.modelKeepAlivePolicy
+
+        settingsStore.$settings
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] updated in
+                guard let self else { return }
+                if updated.modelPath != self.lastObservedModelPath {
+                    self.lastObservedModelPath = updated.modelPath
+                    self.unloadCachedModelNow()
+                }
+                if updated.modelKeepAlivePolicy != self.lastObservedKeepAlive {
+                    self.lastObservedKeepAlive = updated.modelKeepAlivePolicy
+                    if updated.modelKeepAlivePolicy == .immediately {
+                        self.unloadCachedModelNow()
+                    } else if self.state == .idle && self.isModelCachedInMemory {
+                        self.scheduleModelUnloadIfNeeded()
+                    }
+                }
+            }
+            .store(in: &cancellables)
     }
 
     func toggleOrStartManual() {
@@ -142,7 +189,18 @@ final class DictationCoordinator: ObservableObject {
             startDictation()
         case .recording:
             stopDictation()
-        case .finalizing:
+        case .finalizing, .noteReview, .transformingText:
+            break
+        }
+    }
+
+    func toggleOrStartAIDictation() {
+        switch state {
+        case .idle:
+            startAIDictation()
+        case .recording:
+            stopDictation()
+        case .finalizing, .noteReview, .transformingText:
             break
         }
     }
@@ -153,13 +211,126 @@ final class DictationCoordinator: ObservableObject {
             startNotetaker()
         case .recording:
             stopDictation()
-        case .finalizing:
+        case .finalizing, .noteReview, .transformingText:
             break
+        }
+    }
+
+    func performTextTransform(_ kind: ShortcutCaptureTarget) {
+        guard state == .idle else { return }
+        let settings = settingsStore.settings
+
+        guard AIPostProcessor.isProviderReady(settings: settings, secrets: secretsStore) else {
+            showTransientError(settings.aiProvider == .off
+                ? "Configure an AI provider in the AI tab first."
+                : "Finish setting up \(settings.aiProvider.displayName) in the AI tab.")
+            return
+        }
+
+        let mode: AITextTransformMode
+        switch kind {
+        case .transformClean:
+            mode = .cleanGrammar
+        case .transformPrompt:
+            mode = .promptEngineering
+        case .transformCustom:
+            guard let style = settings.activeCustomStyle else {
+                showTransientError("Create or activate a style in Custom Styles first.")
+                return
+            }
+            mode = .custom(name: style.name, prompt: style.prompt)
+        default:
+            return
+        }
+
+        state = .transformingText
+        lastError = nil
+        overlayController.setKeyWindowEnabled(false)
+        overlayViewModel.sessionKind = .aiDictation
+        overlayViewModel.customHeaderText = mode.dockHeader
+        overlayViewModel.isLoadingModel = false
+        overlayViewModel.isFinalizing = false
+        overlayViewModel.isPolishingAI = true
+        overlayViewModel.isNoteReviewing = false
+        overlayViewModel.savedBadgeText = nil
+        overlayViewModel.committedText = ""
+        overlayViewModel.tentativeText = ""
+        overlayViewModel.errorMessage = nil
+
+        let apiKey = secretsStore.apiKey(for: settings.aiProvider)
+
+        Task { [weak self] in
+            guard let self else { return }
+            guard let captured = await PasteService.captureSelectedText() else {
+                await MainActor.run {
+                    guard self.state == .transformingText else { return }
+                    self.overlayViewModel.isPolishingAI = false
+                    self.overlayViewModel.customHeaderText = nil
+                    self.state = .idle
+                    self.showTransientError("Highlight or select text first.")
+                }
+                return
+            }
+
+            await MainActor.run {
+                guard self.state == .transformingText else { return }
+                self.overlayController.show()
+            }
+
+            do {
+                let formatted = try await AIPostProcessor.transformSelectedText(
+                    captured.text,
+                    mode: mode,
+                    settings: settings,
+                    apiKey: apiKey
+                )
+                await MainActor.run {
+                    guard self.state == .transformingText else { return }
+                    self.overlayViewModel.isPolishingAI = false
+                    self.overlayViewModel.customHeaderText = nil
+                    self.secretsStore.lastRuntimeAIError = nil
+                    self.state = .idle
+
+                    guard !formatted.isEmpty else {
+                        self.overlayController.hide()
+                        return
+                    }
+
+                    PasteService.copyAndOptionallyPaste(formatted, autoPaste: captured.isEditable) { [weak self] outcome in
+                        guard let self else { return }
+                        if outcome == .copiedOnlyNoTextField || !captured.isEditable {
+                            self.overlayViewModel.savedBadgeText = "Copied formatted text"
+                            self.overlayController.show()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                                guard let self, self.state == .idle else { return }
+                                self.overlayViewModel.savedBadgeText = nil
+                                self.overlayController.hide()
+                            }
+                        } else {
+                            self.overlayController.hide()
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.state == .transformingText else { return }
+                    self.overlayViewModel.isPolishingAI = false
+                    self.overlayViewModel.customHeaderText = nil
+                    self.state = .idle
+                    let msg = error.localizedDescription
+                    self.secretsStore.lastRuntimeAIError = "\(settings.aiProvider.shortName): \(msg)"
+                    self.showTransientError("AI format failed: \(msg)")
+                }
+            }
         }
     }
 
     func startDictation() {
         startSession(kind: .dictation)
+    }
+
+    func startAIDictation() {
+        startSession(kind: .aiDictation)
     }
 
     func startNotetaker() {
@@ -192,16 +363,45 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        activeAppContextHint = ActiveAppContext.formattingHint(
+            bundleIdentifier: frontApp?.bundleIdentifier,
+            appName: frontApp?.localizedName
+        )
+
         lastError = nil
+        pendingNoteDraft = nil
         sessionKind = kind
         state = .recording
         recordingStartDate = Date()
         streamState.reset()
+        cancelModelUnloadTimer()
 
+        let soundCueEnabled = settings.playRecordingSounds && (MediaPlaybackPauser.appleScriptIsMuted() != true)
+        if soundCueEnabled {
+            SoundCuePlayer.playStart()
+        }
+        if settings.autoPauseMediaWhileDictating {
+            if soundCueEnabled {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { [weak self] in
+                    guard let self, self.state == .recording else { return }
+                    self.mediaPauser.silenceIfNeeded(enabled: true)
+                }
+            } else {
+                mediaPauser.silenceIfNeeded(enabled: true)
+            }
+        }
+
+        overlayController.setKeyWindowEnabled(false)
         overlayViewModel.sessionKind = kind
+        overlayViewModel.customHeaderText = nil
         overlayViewModel.isLoadingModel = true
         overlayViewModel.isFinalizing = false
         overlayViewModel.isPolishingAI = false
+        overlayViewModel.isNoteReviewing = false
+        overlayViewModel.noteReviewContent = ""
+        overlayViewModel.noteReviewError = nil
+        overlayViewModel.showDeleteConfirmation = false
         overlayViewModel.savedBadgeText = nil
         overlayViewModel.elapsedSeconds = 0
         overlayViewModel.committedText = ""
@@ -227,6 +427,7 @@ final class DictationCoordinator: ObservableObject {
             )
         } catch {
             stopElapsedTimer()
+            mediaPauser.restoreIfSilenced()
             hotkeyManager.resetToIdle()
             state = .idle
             showTransientError(error.localizedDescription)
@@ -235,8 +436,9 @@ final class DictationCoordinator: ObservableObject {
 
         let modelPath = settings.modelPath
         let customWords = settings.customWords
+        let keepCached = (settings.modelKeepAlivePolicy != .immediately)
         inferenceQueue.async { [weak self] in
-            self?.runInferenceSession(modelPath: modelPath, customWords: customWords, shared: shared)
+            self?.runInferenceSession(modelPath: modelPath, customWords: customWords, keepCached: keepCached, shared: shared)
         }
     }
 
@@ -245,6 +447,10 @@ final class DictationCoordinator: ObservableObject {
         stopElapsedTimer()
         state = .finalizing
         hotkeyManager.resetToIdle()
+        mediaPauser.restoreIfSilenced()
+        if settingsStore.settings.playRecordingSounds && (MediaPlaybackPauser.appleScriptIsMuted() != true) {
+            SoundCuePlayer.playStop()
+        }
 
         let recordedSamples = audioRecorder.stopAndCollect()
         overlayViewModel.isFinalizing = true
@@ -253,16 +459,143 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func cancelDictation() {
+        if state == .transformingText {
+            overlayViewModel.isPolishingAI = false
+            overlayViewModel.customHeaderText = nil
+            overlayController.hide()
+            state = .idle
+            return
+        }
+        if state == .noteReview {
+            overlayViewModel.showDeleteConfirmation = true
+            return
+        }
         guard state != .idle else { return }
         stopElapsedTimer()
         hotkeyManager.resetToIdle()
+        mediaPauser.restoreIfSilenced()
+        if settingsStore.settings.playRecordingSounds && (MediaPlaybackPauser.appleScriptIsMuted() != true) {
+            SoundCuePlayer.playStop()
+        }
         audioRecorder.stopAndDiscard()
         streamState.requestCancel()
 
         pendingRecordedSamples = []
+        pendingNoteDraft = nil
         overlayViewModel.isPolishingAI = false
+        overlayViewModel.isNoteReviewing = false
         overlayController.hide()
         state = .idle
+    }
+
+    func saveReviewedNote() {
+        guard state == .noteReview, let draft = pendingNoteDraft else { return }
+        let editedMarkdown = overlayViewModel.noteReviewContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !editedMarkdown.isEmpty else {
+            overlayViewModel.noteReviewError = "Note cannot be empty. Type some text or delete it."
+            return
+        }
+
+        // Ensure configured notes directory is valid (prompt user if removed/unwritable)
+        guard let _ = notetakerManager.ensureFolderSelected(forcePrompt: !notetakerManager.hasConfiguredFolder) else {
+            overlayViewModel.noteReviewError = "Choose a valid folder to save your .md note."
+            return
+        }
+
+        let resolvedTitle = Self.extractMarkdownTitle(from: editedMarkdown) ?? draft.title
+        guard let savedNote = notetakerManager.saveNote(
+            title: resolvedTitle,
+            markdown: editedMarkdown,
+            date: draft.recordedAt
+        ) else {
+            overlayViewModel.noteReviewError = "Could not save note file. Check folder permissions."
+            return
+        }
+
+        let settings = settingsStore.settings
+        historyStore.saveEntry(
+            samples: draft.samples,
+            durationMs: draft.durationMs,
+            rawText: draft.rawText,
+            finalText: editedMarkdown,
+            saveAudio: settings.saveRecordings,
+            maxEntries: settings.keepLastFiveRecordings ? 5 : nil
+        )
+
+        pendingNoteDraft = nil
+        overlayViewModel.isNoteReviewing = false
+        overlayViewModel.showDeleteConfirmation = false
+        overlayViewModel.noteReviewError = nil
+        overlayController.setKeyWindowEnabled(false)
+        state = .idle
+        overlayViewModel.savedBadgeText = "Saved \(savedNote.filename)"
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self, self.state == .idle else { return }
+            self.overlayViewModel.savedBadgeText = nil
+            self.overlayController.hide()
+        }
+    }
+
+    func confirmDeleteReviewedNote() {
+        guard state == .noteReview else { return }
+        pendingNoteDraft = nil
+        overlayViewModel.isNoteReviewing = false
+        overlayViewModel.showDeleteConfirmation = false
+        overlayViewModel.noteReviewContent = ""
+        overlayViewModel.noteReviewError = nil
+        overlayController.setKeyWindowEnabled(false)
+        hotkeyManager.resetToIdle()
+        state = .idle
+        overlayController.hide()
+    }
+
+    private static func extractMarkdownTitle(from markdown: String) -> String? {
+        for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: true) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("#") {
+                let title = trimmed.drop(while: { $0 == "#" || $0 == " " }).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty { return title }
+            }
+            if !trimmed.isEmpty {
+                return String(trimmed.prefix(48))
+            }
+        }
+        return nil
+    }
+
+    func restoreAudioIfNeeded() {
+        mediaPauser.restoreIfSilenced()
+    }
+
+    func unloadCachedModelNow() {
+        cancelModelUnloadTimer()
+        wd_unload_cached_model()
+        isModelCachedInMemory = wd_is_cached_model_loaded()
+    }
+
+    private func cancelModelUnloadTimer() {
+        modelUnloadTimer?.invalidate()
+        modelUnloadTimer = nil
+    }
+
+    private func scheduleModelUnloadIfNeeded() {
+        cancelModelUnloadTimer()
+        guard let timeout = settingsStore.settings.modelKeepAlivePolicy.timeoutSeconds else {
+            // Keep always loaded ("Never")
+            isModelCachedInMemory = wd_is_cached_model_loaded()
+            return
+        }
+        if timeout <= 0 {
+            unloadCachedModelNow()
+            return
+        }
+        modelUnloadTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.state == .idle else { return }
+                self.unloadCachedModelNow()
+            }
+        }
     }
 
     private func startElapsedTimer() {
@@ -294,21 +627,28 @@ final class DictationCoordinator: ObservableObject {
     }
 
     // Runs on `inferenceQueue`
-    nonisolated private func runInferenceSession(modelPath: String, customWords: [String], shared: StreamSharedState) {
+    nonisolated private func runInferenceSession(modelPath: String, customWords: [String], keepCached: Bool, shared: StreamSharedState) {
         var errBuf = [CChar](repeating: 0, count: 512)
         // L=5600ms, C=480ms, R=320ms gives snappy ~0.8s live streaming on Parakeet Unified
-        guard let engine = wd_engine_create(modelPath, 5600, 480, 320, &errBuf, Int32(errBuf.count)) else {
+        guard let engine = wd_engine_create_cached(modelPath, 5600, 480, 320, keepCached, &errBuf, Int32(errBuf.count)) else {
+            let loaded = wd_is_cached_model_loaded()
             let errMsg = String(cString: errBuf)
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.isModelCachedInMemory = loaded
                 if !shared.isCancelled() {
                     self.audioRecorder.stopAndDiscard()
+                    self.mediaPauser.restoreIfSilenced()
                     self.hotkeyManager.resetToIdle()
                     self.state = .idle
                     self.showTransientError(errMsg.isEmpty ? "Failed to load model" : errMsg)
                 }
             }
             return
+        }
+
+        Task { @MainActor [weak self] in
+            self?.isModelCachedInMemory = wd_is_cached_model_loaded()
         }
 
         guard shared.setEngineIfNotCancelled(engine) else {
@@ -398,16 +738,18 @@ final class DictationCoordinator: ObservableObject {
             }
         }
 
-        // Unload model immediately after transcription finishes
+        // Destroy per-session context; keep cached model weights if policy > immediately
         let wasCancelled = shared.clearEngineAndCheckCancelled()
         wd_engine_destroy(engine)
-
-        if wasCancelled {
-            return
-        }
+        let stillLoaded = wd_is_cached_model_loaded()
 
         Task { @MainActor [weak self] in
-            await self?.finishWithTranscript(rawText: finalRawText)
+            guard let self else { return }
+            self.isModelCachedInMemory = stillLoaded
+            self.scheduleModelUnloadIfNeeded()
+            if !wasCancelled {
+                await self.finishWithTranscript(rawText: finalRawText)
+            }
         }
     }
 
@@ -432,10 +774,13 @@ final class DictationCoordinator: ObservableObject {
             removeFillers: settings.removeFillerWords,
             customWords: settings.customWords
         )
+        cleaned = TextCleanup.applyVoiceSnippets(cleaned, snippets: settings.voiceSnippets)
 
         let durationMs = samples.count * 1000 / 16000
         let apiKey = secretsStore.apiKey(for: settings.aiProvider)
         let canSendToAI = AIPostProcessor.isProviderReady(settings: settings, secrets: secretsStore)
+        let contextHint = activeAppContextHint
+        activeAppContextHint = nil
 
         if currentKind == .notetaker {
             guard !cleaned.isEmpty else {
@@ -461,45 +806,51 @@ final class DictationCoordinator: ObservableObject {
                 secretsStore.lastRuntimeAIError = nil
             }
 
-            let savedNote = notetakerManager.saveNote(
+            // Hold note in editable popup preview so the user can review, edit, save, or discard with confirmation
+            pendingNoteDraft = PendingNoteDraft(
                 title: noteResult.title,
-                markdown: noteResult.markdown,
-                date: recordingStartDate
-            )
-            historyStore.saveEntry(
+                rawText: rawText,
                 samples: samples,
                 durationMs: durationMs,
-                rawText: rawText,
-                finalText: noteResult.markdown,
-                saveAudio: settings.saveRecordings,
-                maxEntries: settings.keepLastFiveRecordings ? 5 : nil
+                recordedAt: recordingStartDate
             )
-
-            state = .idle
             overlayViewModel.isFinalizing = false
-            overlayViewModel.savedBadgeText = savedNote != nil ? "Saved \(savedNote!.filename)" : "Note saved"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
-                guard let self, self.state == .idle else { return }
-                self.overlayViewModel.savedBadgeText = nil
-                self.overlayController.hide()
-            }
+            overlayViewModel.noteReviewContent = noteResult.markdown
+            overlayViewModel.noteReviewError = noteResult.aiError.map { "AI formatting fallback used (\($0)). Edit freely before saving." }
+            overlayViewModel.showDeleteConfirmation = false
+            overlayViewModel.isNoteReviewing = true
+            state = .noteReview
+            overlayController.show()
+            overlayController.setKeyWindowEnabled(true)
             return
         }
 
         var aiFailureMessage: String?
-        if canSendToAI && !cleaned.isEmpty {
-            overlayViewModel.isPolishingAI = true
-            do {
-                let polished = try await AIPostProcessor.polishText(cleaned, settings: settings, apiKey: apiKey)
-                if !polished.isEmpty {
-                    cleaned = polished
+        var aiUnavailableNotice: String?
+        if currentKind == .aiDictation && !cleaned.isEmpty {
+            if canSendToAI {
+                overlayViewModel.isPolishingAI = true
+                do {
+                    let polished = try await AIPostProcessor.polishText(
+                        cleaned,
+                        settings: settings,
+                        apiKey: apiKey,
+                        appContextHint: contextHint
+                    )
+                    if !polished.isEmpty {
+                        cleaned = polished
+                    }
+                    secretsStore.lastRuntimeAIError = nil
+                } catch {
+                    aiFailureMessage = error.localizedDescription
+                    secretsStore.lastRuntimeAIError = "\(settings.aiProvider.shortName): \(error.localizedDescription)"
                 }
-                secretsStore.lastRuntimeAIError = nil
-            } catch {
-                aiFailureMessage = error.localizedDescription
-                secretsStore.lastRuntimeAIError = "\(settings.aiProvider.shortName): \(error.localizedDescription)"
+                overlayViewModel.isPolishingAI = false
+            } else {
+                aiUnavailableNotice = settings.aiProvider == .off
+                    ? "AI is Off — pasted fast cleanup"
+                    : "AI needs setup — pasted fast cleanup"
             }
-            overlayViewModel.isPolishingAI = false
         }
 
         state = .idle
@@ -525,6 +876,16 @@ final class DictationCoordinator: ObservableObject {
                 self.showTransientError("AI cleanup failed: \(aiFailureMessage)")
                 return
             }
+            if let aiUnavailableNotice {
+                self.overlayViewModel.savedBadgeText = outcome == .copiedOnlyNoTextField ? "Copied • \(aiUnavailableNotice)" : aiUnavailableNotice
+                self.overlayController.show()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    guard let self, self.state == .idle else { return }
+                    self.overlayViewModel.savedBadgeText = nil
+                    self.overlayController.hide()
+                }
+                return
+            }
             if outcome == .copiedOnlyNoTextField {
                 self.overlayViewModel.savedBadgeText = "Copied (no text field)"
                 self.overlayController.show()
@@ -536,6 +897,26 @@ final class DictationCoordinator: ObservableObject {
             } else {
                 self.overlayController.hide()
             }
+        }
+    }
+}
+
+private enum SoundCuePlayer {
+    @MainActor
+    static func playStart() {
+        playSystemSound(named: "Tink", volume: 0.24)
+    }
+
+    @MainActor
+    static func playStop() {
+        playSystemSound(named: "Pop", volume: 0.22)
+    }
+
+    @MainActor
+    private static func playSystemSound(named name: String, volume: Float) {
+        if let sound = NSSound(named: NSSound.Name(name)) {
+            sound.volume = volume
+            sound.play()
         }
     }
 }

@@ -41,6 +41,42 @@ enum PasteService {
         "com.github.wez.wezterm",
     ]
 
+    static func captureSelectedText() async -> (text: String, isEditable: Bool)? {
+        let editable = isEditableTextFocused()
+
+        if AXIsProcessTrusted() {
+            let systemWide = AXUIElementCreateSystemWide()
+            var focusedRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+               let rawElement = focusedRef {
+                let element = rawElement as! AXUIElement
+                if let axSelected = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !axSelected.isEmpty {
+                    return (axSelected, editable)
+                }
+            }
+        }
+
+        guard AXIsProcessTrusted() else { return nil }
+
+        let pasteboard = NSPasteboard.general
+        let prevCount = pasteboard.changeCount
+        simulateCommandKey(UInt16(kVK_ANSI_C))
+
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 22_000_000)
+            if pasteboard.changeCount != prevCount {
+                if let copied = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !copied.isEmpty {
+                    return (copied, editable)
+                }
+                return nil
+            }
+        }
+        return nil
+    }
+
     static func copyAndOptionallyPaste(
         _ text: String,
         autoPaste: Bool,
@@ -152,11 +188,16 @@ enum PasteService {
     }
 
     private static func simulateCmdV() {
-        guard let src = CGEventSource(stateID: .hidSystemState) else { return }
-        let vKey = CGKeyCode(kVK_ANSI_V)
+        simulateCommandKey(UInt16(kVK_ANSI_V))
+    }
 
-        guard let keyDown = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: src, virtualKey: vKey, keyDown: false) else {
+    private static func simulateCommandKey(_ keyCode: UInt16) {
+        // Use `.privateState` so lingering physical modifier releases (e.g. Option/Hyper) do not alter synthetic Cmd+C / Cmd+V.
+        guard let src = CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .hidSystemState) else { return }
+        let cgKey = CGKeyCode(keyCode)
+
+        guard let keyDown = CGEvent(keyboardEventSource: src, virtualKey: cgKey, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: src, virtualKey: cgKey, keyDown: false) else {
             return
         }
 

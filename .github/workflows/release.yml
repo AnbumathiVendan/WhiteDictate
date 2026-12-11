@@ -60,22 +60,25 @@ jobs:
 
       - name: Package .zip, .dmg, and SHA-256 checksums
         run: |
+          VER="${{ steps.ver.outputs.version }}"
+          DMG_NAME="WhiteDictate-${VER}-macOS-arm64.dmg"
+          ZIP_NAME="WhiteDictate-${VER}-macOS-arm64.zip"
           mkdir -p dist dmg-stage
           cp -R WhiteDictate/build/WhiteDictate.app dmg-stage/
           ln -s /Applications dmg-stage/Applications
 
           ditto -c -k --sequesterRsrc --keepParent \
             WhiteDictate/build/WhiteDictate.app \
-            dist/WhiteDictate-macOS-arm64.zip
+            "dist/$ZIP_NAME"
 
           hdiutil create \
-            -volname "WhiteDictate" \
+            -volname "WhiteDictate ${VER}" \
             -srcfolder dmg-stage \
             -ov -format UDZO \
-            dist/WhiteDictate-macOS-arm64.dmg
+            "dist/$DMG_NAME"
 
-          (cd dist && shasum -a 256 WhiteDictate-macOS-arm64.zip > WhiteDictate-macOS-arm64.zip.sha256)
-          (cd dist && shasum -a 256 WhiteDictate-macOS-arm64.dmg > WhiteDictate-macOS-arm64.dmg.sha256)
+          (cd dist && shasum -a 256 "$ZIP_NAME" > "${ZIP_NAME}.sha256")
+          (cd dist && shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256")
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -84,7 +87,7 @@ jobs:
           name: WhiteDictate ${{ steps.ver.outputs.tag }}
           generate_release_notes: true
           files: |
-            dist/WhiteDictate-macOS-arm64.dmg
-            dist/WhiteDictate-macOS-arm64.dmg.sha256
-            dist/WhiteDictate-macOS-arm64.zip
-            dist/WhiteDictate-macOS-arm64.zip.sha256
+            dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.dmg
+            dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.dmg.sha256
+            dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.zip
+            dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.zip.sha256

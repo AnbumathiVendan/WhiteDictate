@@ -33,7 +33,7 @@
     <section class="hero">
       <div class="hero-badge">
         <span class="dot"></span>
-        <span id="version-pill">macOS Apple Silicon • Open Source</span>
+        <span id="version-pill">Latest v1.1.0 • Apple Silicon macOS</span>
       </div>
 
       <h1>Speak naturally.<br />Private dictation, perfected.</h1>
@@ -42,12 +42,12 @@
       </p>
 
       <div class="cta-row">
-        <a id="download-dmg-btn" class="btn-primary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/latest/download/WhiteDictate-macOS-arm64.dmg">
+        <a id="download-dmg-btn" class="btn-primary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.0/WhiteDictate-1.1.0-macOS-arm64.dmg">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span id="download-dmg-label">Download for macOS (.dmg)</span>
+          <span id="download-dmg-label">Download v1.1.0 (.dmg)</span>
         </a>
-        <a id="download-zip-btn" class="btn-secondary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/latest/download/WhiteDictate-macOS-arm64.zip">
-          <span id="download-zip-label">Download .zip</span>
+        <a id="download-zip-btn" class="btn-secondary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.0/WhiteDictate-1.1.0-macOS-arm64.zip">
+          <span id="download-zip-label">Download v1.1.0 (.zip)</span>
         </a>
       </div>
       <p class="meta-line" id="release-meta">Requires Apple Silicon (M1 or later) • macOS 15.0 or later • Free &amp; MIT Licensed</p>
@@ -87,32 +87,32 @@
         <article class="card">
           <div class="card-icon">🎙️</div>
           <h3>Local Parakeet 0.6B</h3>
-          <p>Runs locally via <code>transcribe.cpp</code> and Apple Metal. Live partial transcripts stream as you speak with hold or smart tap-to-toggle hotkeys.</p>
+          <p>Runs locally via <code>transcribe.cpp</code> and Apple Metal with configurable model keep-alive timing (1m default) and subtle recording sound cues.</p>
         </article>
         <article class="card">
           <div class="card-icon">✨</div>
-          <h3>Bring Your Own AI</h3>
-          <p>Optional post-processing with <strong>Google Gemini</strong>, <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>Apple Intelligence</strong>, or local <strong>Ollama / LM Studio</strong> models with custom prompt injection.</p>
+          <h3>Normal &amp; AI Dictation</h3>
+          <p>Use <code>⌥Q</code> for raw local dictation or <code>⇧⌥Q</code> for app-aware AI cleanup with <strong>Gemini</strong>, <strong>OpenAI</strong>, <strong>Anthropic</strong>, <strong>Apple AI</strong>, or <strong>Ollama</strong>.</p>
+        </article>
+        <article class="card">
+          <div class="card-icon">🪄</div>
+          <h3>Selected-Text Custom Styles</h3>
+          <p>Highlight text anywhere and press <code>⌥1</code> (Clean &amp; Grammar), <code>⌥2</code> (Prompt Format), or <code>⌥3</code> (Custom Style prompts) in place.</p>
         </article>
         <article class="card">
           <div class="card-icon">📝</div>
-          <h3>Markdown Notetaker</h3>
-          <p>Press <code>⌥N</code> to capture structured <code>.md</code> voice notes with AI summaries and key points straight into your chosen Obsidian or Notes folder.</p>
+          <h3>Editable Markdown Notetaker</h3>
+          <p>Press <code>⌥N</code> (Hold, Tap, or Smart Toggle), review &amp; edit notes in the floating popup, save <code>.md</code> with <code>⌘⏎</code>, or discard safely.</p>
         </article>
         <article class="card">
-          <div class="card-icon">🎯</div>
-          <h3>Smart Text-Field Paste</h3>
-          <p>Detects editable text fields via Accessibility before auto-pasting—skipping empty Desktop spaces so stray clipping files are never created.</p>
-        </article>
-        <article class="card">
-          <div class="card-icon">🧬</div>
-          <h3>Custom Words &amp; Audio Files</h3>
-          <p>Keep personal names, acronyms, and technical terms accurate with fuzzy matching, or drop <code>.wav</code>, <code>.m4a</code>, <code>.mp3</code>, and <code>.mov</code> files to transcribe.</p>
+          <div class="card-icon">⚡</div>
+          <h3>Voice Snippets &amp; Auto-Mute</h3>
+          <p>Speak saved trigger phrases to auto-expand links or emails, silence background Mac audio while recording, and switch mics from the menu bar.</p>
         </article>
         <article class="card">
           <div class="card-icon">🔄</div>
-          <h3>Automatic GitHub Updates</h3>
-          <p>Checks GitHub Releases automatically or on demand, verifies SHA-256 checksums, updates the app bundle, and relaunches cleanly.</p>
+          <h3>History Stats &amp; Auto-Updates</h3>
+          <p>Track words dictated and speaking time, re-polish past entries with AI, transcribe audio files, and verify signed GitHub updates cleanly.</p>
         </article>
       </div>
     </section>
@@ -145,8 +145,8 @@
         <div class="step-card">
           <span class="step-num">3</span>
           <div>
-            <h3>Grant Permissions &amp; Model</h3>
-            <p>Follow the 3-step Welcome Guide to download Parakeet Unified 0.6B (~730 MB), pick your hotkey, and allow Microphone + Accessibility access.</p>
+            <h3>Welcome Guide Setup</h3>
+            <p>Follow the monochrome 5-step Welcome Guide to download Parakeet 0.6B (~730 MB), pick your hotkeys, optionally connect AI &amp; Notetaker, and grant permissions.</p>
           </div>
         </div>
       </div>

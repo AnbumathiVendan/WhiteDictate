@@ -30,6 +30,21 @@ wd_engine_t * wd_engine_create(const char * model_path,
                                char *       err_buf,
                                int          err_buf_len);
 
+/// Opens a session optionally sharing/retaining a process-wide cached `transcribe_model`.
+wd_engine_t * wd_engine_create_cached(const char * model_path,
+                                      int32_t      left_ms,
+                                      int32_t      chunk_ms,
+                                      int32_t      right_ms,
+                                      bool         cache_model,
+                                      char *       err_buf,
+                                      int          err_buf_len);
+
+/// Returns true if the cached model is currently retained in memory.
+bool wd_is_cached_model_loaded(void);
+
+/// Unloads the cached model immediately if idle, or marks it to unload once active session finishes.
+void wd_unload_cached_model(void);
+
 /// Returns true if the engine was opened with active streaming support.
 bool wd_engine_is_streaming(const wd_engine_t * engine);
 
@@ -72,7 +87,7 @@ void wd_snapshot_free(wd_stream_snapshot_t * snap);
 /// Frees a heap string returned by `wd_offline_run`.
 void wd_string_free(char * s);
 
-/// Frees the session and unloads the model immediately.
+/// Frees the session (and unloads model unless borrowed from cache).
 void wd_engine_destroy(wd_engine_t * engine);
 
 #ifdef __cplusplus

@@ -53,11 +53,137 @@ enum ActivationMode: String, Codable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .holdOrToggle: return "Hold or Toggle (Smart)"
-        case .holdOnly: return "Hold Only (Push-to-Talk)"
-        case .toggleOnly: return "Toggle Only (Press to Start/Stop)"
+        case .holdOrToggle: return "Smart Toggle (Hold or Tap)"
+        case .holdOnly: return "Hold to Record"
+        case .toggleOnly: return "Tap to Toggle"
         }
     }
+
+    var shortName: String {
+        switch self {
+        case .holdOrToggle: return "Smart Toggle"
+        case .holdOnly: return "Hold to Record"
+        case .toggleOnly: return "Tap to Toggle"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .holdOrToggle:
+            return "Hold the hotkey to record and release to stop, or tap once to start and tap again to finish."
+        case .holdOnly:
+            return "Press and hold the hotkey while speaking. Recording stops as soon as you release the key."
+        case .toggleOnly:
+            return "Tap once to start recording, then tap the same hotkey again when finished."
+        }
+    }
+}
+
+enum ModelKeepAlivePolicy: String, Codable, CaseIterable, Identifiable {
+    case immediately = "immediately"
+    case oneMinute = "1_min"
+    case fiveMinutes = "5_min"
+    case tenMinutes = "10_min"
+    case never = "never"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .immediately: return "Unload Immediately"
+        case .oneMinute: return "Keep for 1 Minute"
+        case .fiveMinutes: return "Keep for 5 Minutes"
+        case .tenMinutes: return "Keep for 10 Minutes"
+        case .never: return "Keep Always Loaded"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .immediately: return "Immediately"
+        case .oneMinute: return "1 minute"
+        case .fiveMinutes: return "5 minutes"
+        case .tenMinutes: return "10 minutes"
+        case .never: return "Never"
+        }
+    }
+
+    var timeoutSeconds: TimeInterval? {
+        switch self {
+        case .immediately: return 0
+        case .oneMinute: return 60
+        case .fiveMinutes: return 300
+        case .tenMinutes: return 600
+        case .never: return nil
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .immediately:
+            return "Frees memory right after each dictation. Best for low RAM (~0 MB idle)."
+        case .oneMinute:
+            return "Recommended: instant repeat dictations, then auto-unloads after 1 minute idle."
+        case .fiveMinutes:
+            return "Keeps the model warm for 5 minutes between dictations before unloading."
+        case .tenMinutes:
+            return "Keeps the model warm for 10 minutes between dictations before unloading."
+        case .never:
+            return "Keeps the model loaded permanently in memory for instant startup anytime."
+        }
+    }
+}
+
+enum ShortcutCaptureTarget: String, CaseIterable, Identifiable {
+    case dictation
+    case aiDictation
+    case notetaker
+    case transformClean
+    case transformPrompt
+    case transformCustom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .dictation: return "Normal Dictation"
+        case .aiDictation: return "AI Dictation"
+        case .notetaker: return "Notetaker"
+        case .transformClean: return "Clean & Grammar (⌥1)"
+        case .transformPrompt: return "Prompt Format (⌥2)"
+        case .transformCustom: return "Custom Style (⌥3)"
+        }
+    }
+}
+
+struct CustomStylePreset: Codable, Identifiable, Hashable {
+    var id: UUID
+    var name: String
+    var prompt: String
+
+    init(id: UUID = UUID(), name: String, prompt: String) {
+        self.id = id
+        self.name = name
+        self.prompt = prompt
+    }
+
+    static let starterStyles: [CustomStylePreset] = [
+        CustomStylePreset(
+            id: UUID(uuidString: "A1000001-0000-4000-8000-000000000001")!,
+            name: "Formal Email",
+            prompt: "Rewrite the selected text as a clear, polite, professional email with proper greeting line breaks, concise paragraphs, and a clean sign-off. Preserve all names, dates, and facts. Return only the email."
+        ),
+        CustomStylePreset(
+            id: UUID(uuidString: "A1000001-0000-4000-8000-000000000002")!,
+            name: "Concise Summary",
+            prompt: "Summarize the selected text into crisp, high-signal bullet points highlighting the key points and action items without adding commentary. Return only the summary."
+        ),
+        CustomStylePreset(
+            id: UUID(uuidString: "A1000001-0000-4000-8000-000000000003")!,
+            name: "Friendly Reply",
+            prompt: "Rewrite the selected text into a warm, approachable, concise message ready to send in Slack, iMessage, or email while keeping the original intent intact. Return only the message."
+        )
+    ]
 }
 
 enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
@@ -137,10 +263,26 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct VoiceSnippet: Codable, Identifiable, Hashable {
+    var id: UUID
+    var trigger: String
+    var expansion: String
+    var isEnabled: Bool
+
+    init(id: UUID = UUID(), trigger: String, expansion: String, isEnabled: Bool = true) {
+        self.id = id
+        self.trigger = trigger
+        self.expansion = expansion
+        self.isEnabled = isEnabled
+    }
+}
+
 struct AppSettings: Codable {
     var modelPath: String
     var hotkeyKeyCode: UInt16
     var hotkeyModifiers: UInt64
+    var aiHotkeyKeyCode: UInt16
+    var aiHotkeyModifiers: UInt64
     var activationMode: ActivationMode
     var holdThresholdMs: Int
     var selectedInputDeviceUID: String?
@@ -162,23 +304,46 @@ struct AppSettings: Codable {
     var notetakerFolderPath: String
     var notetakerHotkeyKeyCode: UInt16
     var notetakerHotkeyModifiers: UInt64
+    var notetakerActivationMode: ActivationMode
+    var notetakerHoldThresholdMs: Int
     var notetakerUseAIFormatting: Bool
     var autoUpdateEnabled: Bool
+    var voiceSnippets: [VoiceSnippet]
+    var appAwareAIFormatting: Bool
+    var autoPauseMediaWhileDictating: Bool
+    var transformCleanHotkeyKeyCode: UInt16
+    var transformCleanHotkeyModifiers: UInt64
+    var transformPromptHotkeyKeyCode: UInt16
+    var transformPromptHotkeyModifiers: UInt64
+    var transformCustomHotkeyKeyCode: UInt16
+    var transformCustomHotkeyModifiers: UInt64
+    var customStyles: [CustomStylePreset]
+    var activeCustomStyleID: UUID?
+    var modelKeepAlivePolicy: ModelKeepAlivePolicy
+    var playRecordingSounds: Bool
 
     enum CodingKeys: String, CodingKey {
-        case modelPath, hotkeyKeyCode, hotkeyModifiers, activationMode, holdThresholdMs
+        case modelPath, hotkeyKeyCode, hotkeyModifiers, aiHotkeyKeyCode, aiHotkeyModifiers
+        case activationMode, holdThresholdMs
         case selectedInputDeviceUID, autoPaste, removeFillerWords, appleIntelligenceCleanup
         case saveRecordings, launchAtLogin, theme, keepLastFiveRecordings, customWords
         case hasCompletedOnboarding, sidebarCollapsed
         case aiProvider, aiModelByProvider, aiLocalBaseURL, aiSystemPrompt, aiIncludeCustomWordsInPrompt
-        case notetakerFolderPath, notetakerHotkeyKeyCode, notetakerHotkeyModifiers, notetakerUseAIFormatting
-        case autoUpdateEnabled
+        case notetakerFolderPath, notetakerHotkeyKeyCode, notetakerHotkeyModifiers
+        case notetakerActivationMode, notetakerHoldThresholdMs, notetakerUseAIFormatting
+        case autoUpdateEnabled, voiceSnippets, appAwareAIFormatting, autoPauseMediaWhileDictating
+        case transformCleanHotkeyKeyCode, transformCleanHotkeyModifiers
+        case transformPromptHotkeyKeyCode, transformPromptHotkeyModifiers
+        case transformCustomHotkeyKeyCode, transformCustomHotkeyModifiers
+        case customStyles, activeCustomStyleID, modelKeepAlivePolicy, playRecordingSounds
     }
 
     init(
         modelPath: String,
         hotkeyKeyCode: UInt16,
         hotkeyModifiers: UInt64,
+        aiHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_Q),
+        aiHotkeyModifiers: UInt64 = AppSettings.defaultAIModifiers,
         activationMode: ActivationMode,
         holdThresholdMs: Int,
         selectedInputDeviceUID: String?,
@@ -200,12 +365,29 @@ struct AppSettings: Codable {
         notetakerFolderPath: String = "",
         notetakerHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_N),
         notetakerHotkeyModifiers: UInt64 = CGEventFlags.maskAlternate.rawValue,
+        notetakerActivationMode: ActivationMode = .holdOrToggle,
+        notetakerHoldThresholdMs: Int = 300,
         notetakerUseAIFormatting: Bool = true,
-        autoUpdateEnabled: Bool = true
+        autoUpdateEnabled: Bool = true,
+        voiceSnippets: [VoiceSnippet] = [],
+        appAwareAIFormatting: Bool = true,
+        autoPauseMediaWhileDictating: Bool = true,
+        transformCleanHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_1),
+        transformCleanHotkeyModifiers: UInt64 = CGEventFlags.maskAlternate.rawValue,
+        transformPromptHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_2),
+        transformPromptHotkeyModifiers: UInt64 = CGEventFlags.maskAlternate.rawValue,
+        transformCustomHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_3),
+        transformCustomHotkeyModifiers: UInt64 = CGEventFlags.maskAlternate.rawValue,
+        customStyles: [CustomStylePreset] = CustomStylePreset.starterStyles,
+        activeCustomStyleID: UUID? = CustomStylePreset.starterStyles.first?.id,
+        modelKeepAlivePolicy: ModelKeepAlivePolicy = .oneMinute,
+        playRecordingSounds: Bool = true
     ) {
         self.modelPath = modelPath
         self.hotkeyKeyCode = hotkeyKeyCode
         self.hotkeyModifiers = hotkeyModifiers
+        self.aiHotkeyKeyCode = aiHotkeyKeyCode
+        self.aiHotkeyModifiers = aiHotkeyModifiers
         self.activationMode = activationMode
         self.holdThresholdMs = holdThresholdMs
         self.selectedInputDeviceUID = selectedInputDeviceUID
@@ -227,8 +409,23 @@ struct AppSettings: Codable {
         self.notetakerFolderPath = notetakerFolderPath
         self.notetakerHotkeyKeyCode = notetakerHotkeyKeyCode
         self.notetakerHotkeyModifiers = notetakerHotkeyModifiers
+        self.notetakerActivationMode = notetakerActivationMode
+        self.notetakerHoldThresholdMs = notetakerHoldThresholdMs
         self.notetakerUseAIFormatting = notetakerUseAIFormatting
         self.autoUpdateEnabled = autoUpdateEnabled
+        self.voiceSnippets = voiceSnippets
+        self.appAwareAIFormatting = appAwareAIFormatting
+        self.autoPauseMediaWhileDictating = autoPauseMediaWhileDictating
+        self.transformCleanHotkeyKeyCode = transformCleanHotkeyKeyCode
+        self.transformCleanHotkeyModifiers = transformCleanHotkeyModifiers
+        self.transformPromptHotkeyKeyCode = transformPromptHotkeyKeyCode
+        self.transformPromptHotkeyModifiers = transformPromptHotkeyModifiers
+        self.transformCustomHotkeyKeyCode = transformCustomHotkeyKeyCode
+        self.transformCustomHotkeyModifiers = transformCustomHotkeyModifiers
+        self.customStyles = customStyles
+        self.activeCustomStyleID = activeCustomStyleID
+        self.modelKeepAlivePolicy = modelKeepAlivePolicy
+        self.playRecordingSounds = playRecordingSounds
     }
 
     init(from decoder: Decoder) throws {
@@ -259,8 +456,51 @@ struct AppSettings: Codable {
         notetakerFolderPath = try c.decodeIfPresent(String.self, forKey: .notetakerFolderPath) ?? ""
         notetakerHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .notetakerHotkeyKeyCode) ?? UInt16(kVK_ANSI_N)
         notetakerHotkeyModifiers = try c.decodeIfPresent(UInt64.self, forKey: .notetakerHotkeyModifiers) ?? CGEventFlags.maskAlternate.rawValue
+        notetakerActivationMode = try c.decodeIfPresent(ActivationMode.self, forKey: .notetakerActivationMode) ?? .holdOrToggle
+        notetakerHoldThresholdMs = try c.decodeIfPresent(Int.self, forKey: .notetakerHoldThresholdMs) ?? 300
         notetakerUseAIFormatting = try c.decodeIfPresent(Bool.self, forKey: .notetakerUseAIFormatting) ?? true
         autoUpdateEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateEnabled) ?? true
+        voiceSnippets = try c.decodeIfPresent([VoiceSnippet].self, forKey: .voiceSnippets) ?? []
+        appAwareAIFormatting = try c.decodeIfPresent(Bool.self, forKey: .appAwareAIFormatting) ?? true
+        autoPauseMediaWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .autoPauseMediaWhileDictating) ?? true
+        transformCleanHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .transformCleanHotkeyKeyCode) ?? UInt16(kVK_ANSI_1)
+        transformCleanHotkeyModifiers = try c.decodeIfPresent(UInt64.self, forKey: .transformCleanHotkeyModifiers) ?? CGEventFlags.maskAlternate.rawValue
+        transformPromptHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .transformPromptHotkeyKeyCode) ?? UInt16(kVK_ANSI_2)
+        transformPromptHotkeyModifiers = try c.decodeIfPresent(UInt64.self, forKey: .transformPromptHotkeyModifiers) ?? CGEventFlags.maskAlternate.rawValue
+        transformCustomHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .transformCustomHotkeyKeyCode) ?? UInt16(kVK_ANSI_3)
+        transformCustomHotkeyModifiers = try c.decodeIfPresent(UInt64.self, forKey: .transformCustomHotkeyModifiers) ?? CGEventFlags.maskAlternate.rawValue
+        let decodedStyles = try c.decodeIfPresent([CustomStylePreset].self, forKey: .customStyles)
+        customStyles = decodedStyles ?? CustomStylePreset.starterStyles
+        let decodedActiveID = try c.decodeIfPresent(UUID.self, forKey: .activeCustomStyleID)
+        activeCustomStyleID = decodedActiveID ?? customStyles.first?.id
+        modelKeepAlivePolicy = try c.decodeIfPresent(ModelKeepAlivePolicy.self, forKey: .modelKeepAlivePolicy) ?? .oneMinute
+        playRecordingSounds = try c.decodeIfPresent(Bool.self, forKey: .playRecordingSounds) ?? true
+
+        if let savedAIKey = try c.decodeIfPresent(UInt16.self, forKey: .aiHotkeyKeyCode),
+           let savedAIMods = try c.decodeIfPresent(UInt64.self, forKey: .aiHotkeyModifiers) {
+            aiHotkeyKeyCode = savedAIKey
+            aiHotkeyModifiers = savedAIMods
+        } else {
+            let mask = AppSettings.relevantModifierMask
+            let existingDictKey = hotkeyKeyCode
+            let existingDictMods = hotkeyModifiers & mask
+            let existingNoteKey = notetakerHotkeyKeyCode
+            let existingNoteMods = notetakerHotkeyModifiers & mask
+            let candidates: [(UInt16, UInt64)] = [
+                (UInt16(kVK_ANSI_Q), AppSettings.defaultAIModifiers),
+                (UInt16(kVK_ANSI_Q), CGEventFlags([.maskControl, .maskAlternate]).rawValue),
+                (UInt16(kVK_ANSI_D), CGEventFlags([.maskShift, .maskAlternate]).rawValue),
+                (UInt16(kVK_ANSI_D), CGEventFlags([.maskControl, .maskAlternate]).rawValue)
+            ]
+            let chosen = candidates.first { key, mods in
+                let norm = mods & mask
+                let collidesDict = (existingDictKey == key && existingDictMods == norm)
+                let collidesNote = (existingNoteKey == key && existingNoteMods == norm)
+                return !collidesDict && !collidesNote
+            } ?? (UInt16(kVK_ANSI_Q), AppSettings.defaultAIModifiers)
+            aiHotkeyKeyCode = chosen.0
+            aiHotkeyModifiers = chosen.1
+        }
     }
 
     static let defaultAIPrompt = """
@@ -299,9 +539,65 @@ struct AppSettings: Codable {
         return custom.isEmpty ? provider.defaultModel : custom
     }
 
+    static let relevantModifierMask: UInt64 = CGEventFlags([
+        .maskControl, .maskAlternate, .maskShift, .maskCommand
+    ]).rawValue
+
     static var defaultModifiers: UInt64 {
-        // Option + Q
+        // Option + Q (Normal Dictation)
         return CGEventFlags.maskAlternate.rawValue
+    }
+
+    static var defaultAIModifiers: UInt64 {
+        // Shift + Option + Q (AI-Enhanced Dictation)
+        return CGEventFlags([.maskShift, .maskAlternate]).rawValue
+    }
+
+    var activeCustomStyle: CustomStylePreset? {
+        if let activeID = activeCustomStyleID,
+           let match = customStyles.first(where: { $0.id == activeID }) {
+            return match
+        }
+        return customStyles.first
+    }
+
+    static func defaultShortcut(for target: ShortcutCaptureTarget) -> (keyCode: UInt16, modifiers: UInt64) {
+        switch target {
+        case .dictation:
+            return (UInt16(kVK_ANSI_Q), defaultModifiers)
+        case .aiDictation:
+            return (UInt16(kVK_ANSI_Q), defaultAIModifiers)
+        case .notetaker:
+            return (UInt16(kVK_ANSI_N), CGEventFlags.maskAlternate.rawValue)
+        case .transformClean:
+            return (UInt16(kVK_ANSI_1), CGEventFlags.maskAlternate.rawValue)
+        case .transformPrompt:
+            return (UInt16(kVK_ANSI_2), CGEventFlags.maskAlternate.rawValue)
+        case .transformCustom:
+            return (UInt16(kVK_ANSI_3), CGEventFlags.maskAlternate.rawValue)
+        }
+    }
+
+    func shortcut(for target: ShortcutCaptureTarget) -> (keyCode: UInt16, modifiers: UInt64) {
+        switch target {
+        case .dictation: return (hotkeyKeyCode, hotkeyModifiers)
+        case .aiDictation: return (aiHotkeyKeyCode, aiHotkeyModifiers)
+        case .notetaker: return (notetakerHotkeyKeyCode, notetakerHotkeyModifiers)
+        case .transformClean: return (transformCleanHotkeyKeyCode, transformCleanHotkeyModifiers)
+        case .transformPrompt: return (transformPromptHotkeyKeyCode, transformPromptHotkeyModifiers)
+        case .transformCustom: return (transformCustomHotkeyKeyCode, transformCustomHotkeyModifiers)
+        }
+    }
+
+    func conflictingTarget(keyCode: UInt16, modifiers: UInt64, excluding target: ShortcutCaptureTarget) -> ShortcutCaptureTarget? {
+        let normMods = modifiers & AppSettings.relevantModifierMask
+        for candidate in ShortcutCaptureTarget.allCases where candidate != target {
+            let existing = shortcut(for: candidate)
+            if existing.keyCode == keyCode && (existing.modifiers & AppSettings.relevantModifierMask) == normMods {
+                return candidate
+            }
+        }
+        return nil
     }
 
     static func discoverDefaultModelPath() -> String {
@@ -355,6 +651,8 @@ final class SettingsStore: ObservableObject {
     @Published var settings: AppSettings {
         didSet { save() }
     }
+    @Published var shortcutConflictMessage: String?
+    @Published var shortcutConflictTarget: ShortcutCaptureTarget?
 
     nonisolated static let appSupportURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -394,6 +692,53 @@ final class SettingsStore: ObservableObject {
         if let data = try? encoder.encode(settings) {
             try? data.write(to: fileURL, options: .atomic)
         }
+    }
+
+    @discardableResult
+    func assignShortcut(target: ShortcutCaptureTarget, keyCode: UInt16, modifiers: UInt64) -> String? {
+        let normalizedMods = modifiers & AppSettings.relevantModifierMask
+        if let conflict = settings.conflictingTarget(keyCode: keyCode, modifiers: normalizedMods, excluding: target) {
+            let formatted = ShortcutDisplay.format(keyCode: keyCode, modifiers: normalizedMods)
+            let msg = "\(formatted) is already assigned to \(conflict.displayName). Choose another shortcut."
+            shortcutConflictTarget = target
+            shortcutConflictMessage = msg
+            return msg
+        }
+
+        shortcutConflictTarget = nil
+        shortcutConflictMessage = nil
+        switch target {
+        case .dictation:
+            settings.hotkeyKeyCode = keyCode
+            settings.hotkeyModifiers = normalizedMods
+        case .aiDictation:
+            settings.aiHotkeyKeyCode = keyCode
+            settings.aiHotkeyModifiers = normalizedMods
+        case .notetaker:
+            settings.notetakerHotkeyKeyCode = keyCode
+            settings.notetakerHotkeyModifiers = normalizedMods
+        case .transformClean:
+            settings.transformCleanHotkeyKeyCode = keyCode
+            settings.transformCleanHotkeyModifiers = normalizedMods
+        case .transformPrompt:
+            settings.transformPromptHotkeyKeyCode = keyCode
+            settings.transformPromptHotkeyModifiers = normalizedMods
+        case .transformCustom:
+            settings.transformCustomHotkeyKeyCode = keyCode
+            settings.transformCustomHotkeyModifiers = normalizedMods
+        }
+        return nil
+    }
+
+    @discardableResult
+    func resetShortcut(for target: ShortcutCaptureTarget) -> String? {
+        let def = AppSettings.defaultShortcut(for: target)
+        return assignShortcut(target: target, keyCode: def.keyCode, modifiers: def.modifiers)
+    }
+
+    func clearShortcutConflict() {
+        shortcutConflictTarget = nil
+        shortcutConflictMessage = nil
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

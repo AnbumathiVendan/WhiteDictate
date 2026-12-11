@@ -19,6 +19,7 @@ final class AITabLocalState: ObservableObject {
 struct AITabView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var secretsStore: AISecretsStore
+    @ObservedObject var hotkeyManager: HotkeyManager
     @ObservedObject var localState: AITabLocalState
     let isDark: Bool
 
@@ -79,6 +80,8 @@ struct AITabView: View {
                     )
                 }
 
+                aiShortcutSection
+
                 providerSelectorSection
 
                 if selectedProvider != .off {
@@ -90,6 +93,14 @@ struct AITabView: View {
                 if selectedProvider != .off {
                     testConnectionSection
                 }
+
+                sectionCard(title: "What AI Dictation Does") {
+                    MonochromeFeatureGrid(
+                        items: FeatureCardItem.aiCapabilities,
+                        isDark: isDark,
+                        columnsCount: 2
+                    )
+                }
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 24)
@@ -97,6 +108,12 @@ struct AITabView: View {
         .onAppear {
             syncAPIKeyInput(for: selectedProvider)
             validateSavedCloudKeysIfNeeded()
+        }
+        .onDisappear {
+            if hotkeyManager.captureTarget == .aiDictation {
+                hotkeyManager.captureTarget = nil
+            }
+            settingsStore.clearShortcutConflict()
         }
         .onChange(of: settingsStore.settings.aiProvider) { _, newProvider in
             syncAPIKeyInput(for: newProvider)
@@ -144,6 +161,23 @@ struct AITabView: View {
                 .fill(cardFill)
                 .overlay(Capsule(style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
         )
+    }
+
+    private var aiShortcutSection: some View {
+        let normalSC = ShortcutDisplay.format(
+            keyCode: settingsStore.settings.hotkeyKeyCode,
+            modifiers: settingsStore.settings.hotkeyModifiers
+        )
+        return sectionCard(title: "AI Dictation Shortcut") {
+            ShortcutCaptureRow(
+                settingsStore: settingsStore,
+                hotkeyManager: hotkeyManager,
+                target: .aiDictation,
+                title: "AI-Enhanced Dictation Hotkey",
+                subtitle: "Sends your dictation through AI cleanup (default ⇧⌥Q). Normal Dictation (\(normalSC)) skips AI.",
+                isDark: isDark
+            )
+        }
     }
 
     // MARK: - Provider Selection
@@ -479,6 +513,10 @@ struct AITabView: View {
                     .background(inputFieldBackground)
 
                 Toggle("Automatically inject Custom Words into AI prompt", isOn: $settingsStore.settings.aiIncludeCustomWordsInPrompt)
+                    .font(.system(size: 12.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Toggle("App-Aware AI Formatting (adapt tone for Mail, Slack, Code Editors & Notes)", isOn: $settingsStore.settings.appAwareAIFormatting)
                     .font(.system(size: 12.5))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

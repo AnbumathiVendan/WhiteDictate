@@ -2,15 +2,11 @@ import AppKit
 import Carbon.HIToolbox
 import Foundation
 
-enum ShortcutCaptureTarget {
-    case dictation
-    case notetaker
-}
-
 @MainActor
 final class HotkeyManager: ObservableObject {
     private enum ActiveHotkeyMode {
         case dictation
+        case aiDictation
         case notetaker
     }
 
@@ -18,6 +14,7 @@ final class HotkeyManager: ObservableObject {
     @Published var captureTarget: ShortcutCaptureTarget? {
         didSet {
             if captureTarget != nil {
+                settingsStore.clearShortcutConflict()
                 installLocalCaptureMonitor()
             } else {
                 removeLocalCaptureMonitor()
@@ -30,6 +27,11 @@ final class HotkeyManager: ObservableObject {
         set { captureTarget = newValue ? .dictation : nil }
     }
 
+    var isCapturingAIShortcut: Bool {
+        get { captureTarget == .aiDictation }
+        set { captureTarget = newValue ? .aiDictation : nil }
+    }
+
     var isCapturingNotetakerShortcut: Bool {
         get { captureTarget == .notetaker }
         set { captureTarget = newValue ? .notetaker : nil }
@@ -40,11 +42,16 @@ final class HotkeyManager: ObservableObject {
     }
 
     var onStartRecording: (() -> Void)?
+    var onStartAIDictation: (() -> Void)?
     var onStopRecording: (() -> Void)?
     var onStartNotetaker: (() -> Void)?
     var onStopNotetaker: (() -> Void)?
     var onCancelRecording: (() -> Void)?
+    var onTransformClean: (() -> Void)?
+    var onTransformPrompt: (() -> Void)?
+    var onTransformCustom: (() -> Void)?
     var onCapturedShortcut: ((ShortcutCaptureTarget, UInt16, UInt64) -> Void)?
+    var isSessionBusyProvider: (() -> Bool)?
 
     private let settingsStore: SettingsStore
     private var eventTap: CFMachPort?
@@ -56,6 +63,7 @@ final class HotkeyManager: ObservableObject {
     private var activeMode: ActiveHotkeyMode?
     private var isHoldCandidate = false
     private var pressStartTime = Date.distantPast
+    private var suppressedTriggerKeys: [UInt16: Date] = [:]
 
     private static let relevantMask: CGEventFlags = [
         .maskControl, .maskAlternate, .maskShift, .maskCommand
@@ -221,35 +229,93 @@ final class HotkeyManager: ObservableObject {
         let settings = settingsStore.settings
         let dictKey = settings.hotkeyKeyCode
         let dictMods = CGEventFlags(rawValue: settings.hotkeyModifiers & Self.relevantMask.rawValue)
+        let aiKey = settings.aiHotkeyKeyCode
+        let aiMods = CGEventFlags(rawValue: settings.aiHotkeyModifiers & Self.relevantMask.rawValue)
         let noteKey = settings.notetakerHotkeyKeyCode
         let noteMods = CGEventFlags(rawValue: settings.notetakerHotkeyModifiers & Self.relevantMask.rawValue)
+        let cleanKey = settings.transformCleanHotkeyKeyCode
+        let cleanMods = CGEventFlags(rawValue: settings.transformCleanHotkeyModifiers & Self.relevantMask.rawValue)
+        let promptKey = settings.transformPromptHotkeyKeyCode
+        let promptMods = CGEventFlags(rawValue: settings.transformPromptHotkeyModifiers & Self.relevantMask.rawValue)
+        let customKey = settings.transformCustomHotkeyKeyCode
+        let customMods = CGEventFlags(rawValue: settings.transformCustomHotkeyModifiers & Self.relevantMask.rawValue)
 
-        // Escape cancels active recording (dictation or notetaker)
+        let now = Date()
+        if !suppressedTriggerKeys.isEmpty {
+            suppressedTriggerKeys = suppressedTriggerKeys.filter { now.timeIntervalSince($0.value) < 12.0 }
+        }
+
+        // Escape cancels active recording (normal dictation, AI dictation, or notetaker)
         if activeMode != nil && type == .keyDown && !isRepeat && keyCode == UInt16(kVK_Escape) {
             activeMode = nil
             isHoldCandidate = false
+            suppressedTriggerKeys[keyCode] = now
             onCancelRecording?()
             return nil
         }
 
         let matchesDictation = (keyCode == dictKey && flags == dictMods)
+        let matchesAIDictation = (keyCode == aiKey && flags == aiMods)
         let matchesNotetaker = (keyCode == noteKey && flags == noteMods)
+        let matchesTransformClean = (keyCode == cleanKey && flags == cleanMods)
+        let matchesTransformPrompt = (keyCode == promptKey && flags == promptMods)
+        let matchesTransformCustom = (keyCode == customKey && flags == customMods)
 
         guard let currentMode = activeMode else {
-            if type == .keyDown && !isRepeat {
-                if matchesDictation {
-                    activeMode = .dictation
-                    isHoldCandidate = (settings.activationMode != .toggleOnly)
-                    pressStartTime = Date()
-                    onStartRecording?()
+            if suppressedTriggerKeys[keyCode] != nil {
+                if type == .keyDown {
                     return nil
                 }
-                if matchesNotetaker {
-                    activeMode = .notetaker
-                    isHoldCandidate = false
-                    pressStartTime = Date()
-                    onStartNotetaker?()
+                if type == .keyUp {
+                    suppressedTriggerKeys.removeValue(forKey: keyCode)
                     return nil
+                }
+            }
+
+            if type == .keyDown && !isRepeat {
+                if matchesDictation || matchesAIDictation || matchesNotetaker {
+                    if isSessionBusyProvider?() == true {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    pressStartTime = now
+                    suppressedTriggerKeys[keyCode] = now
+                    if matchesDictation {
+                        activeMode = .dictation
+                        isHoldCandidate = (settings.activationMode != .toggleOnly)
+                        onStartRecording?()
+                        return nil
+                    }
+                    if matchesAIDictation {
+                        activeMode = .aiDictation
+                        isHoldCandidate = (settings.activationMode != .toggleOnly)
+                        onStartAIDictation?()
+                        return nil
+                    }
+                    if matchesNotetaker {
+                        activeMode = .notetaker
+                        isHoldCandidate = (settings.notetakerActivationMode != .toggleOnly)
+                        onStartNotetaker?()
+                        return nil
+                    }
+                }
+
+                if matchesTransformClean || matchesTransformPrompt || matchesTransformCustom {
+                    if isSessionBusyProvider?() == true {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    suppressedTriggerKeys[keyCode] = now
+                    if matchesTransformClean {
+                        onTransformClean?()
+                        return nil
+                    }
+                    if matchesTransformPrompt {
+                        onTransformPrompt?()
+                        return nil
+                    }
+                    if matchesTransformCustom {
+                        onTransformCustom?()
+                        return nil
+                    }
                 }
             }
             return Unmanaged.passUnretained(event)
@@ -257,41 +323,106 @@ final class HotkeyManager: ObservableObject {
 
         switch currentMode {
         case .dictation:
-            if isHoldCandidate {
-                let releasedKey = (type == .keyUp && keyCode == dictKey)
-                let releasedModifier = (type == .flagsChanged && !flags.contains(dictMods))
-
-                if releasedKey || releasedModifier {
-                    isHoldCandidate = false
-                    let elapsedMs = Date().timeIntervalSince(pressStartTime) * 1000.0
-                    if settings.activationMode == .holdOnly || elapsedMs >= Double(settings.holdThresholdMs) {
-                        activeMode = nil
-                        onStopRecording?()
-                    }
-                    // Otherwise < threshold in holdOrToggle -> stay active in latched toggle mode
-                }
-                if type == .keyDown && matchesDictation {
-                    return nil
-                }
-                return Unmanaged.passUnretained(event)
-            } else {
-                // Latched toggle mode (or toggleOnly): pressing dictation hotkey again stops recording
-                if type == .keyDown && !isRepeat && matchesDictation {
-                    activeMode = nil
-                    onStopRecording?()
-                    return nil
-                }
-                return Unmanaged.passUnretained(event)
-            }
-
+            return handleActiveModeEvent(
+                type: type,
+                keyCode: keyCode,
+                flags: flags,
+                isRepeat: isRepeat,
+                expectedKey: dictKey,
+                expectedMods: dictMods,
+                matchesHotkey: matchesDictation,
+                activationMode: settings.activationMode,
+                holdThresholdMs: settings.holdThresholdMs,
+                originalEvent: event,
+                onStop: { onStopRecording?() }
+            )
+        case .aiDictation:
+            return handleActiveModeEvent(
+                type: type,
+                keyCode: keyCode,
+                flags: flags,
+                isRepeat: isRepeat,
+                expectedKey: aiKey,
+                expectedMods: aiMods,
+                matchesHotkey: matchesAIDictation,
+                activationMode: settings.activationMode,
+                holdThresholdMs: settings.holdThresholdMs,
+                originalEvent: event,
+                onStop: { onStopRecording?() }
+            )
         case .notetaker:
-            // Notetaker uses toggle press-to-start / press-to-stop
-            if type == .keyDown && !isRepeat && matchesNotetaker {
-                activeMode = nil
-                onStopNotetaker?()
+            return handleActiveModeEvent(
+                type: type,
+                keyCode: keyCode,
+                flags: flags,
+                isRepeat: isRepeat,
+                expectedKey: noteKey,
+                expectedMods: noteMods,
+                matchesHotkey: matchesNotetaker,
+                activationMode: settings.notetakerActivationMode,
+                holdThresholdMs: settings.notetakerHoldThresholdMs,
+                originalEvent: event,
+                onStop: { onStopNotetaker?() }
+            )
+        }
+    }
+
+    private func handleActiveModeEvent(
+        type: CGEventType,
+        keyCode: UInt16,
+        flags: CGEventFlags,
+        isRepeat: Bool,
+        expectedKey: UInt16,
+        expectedMods: CGEventFlags,
+        matchesHotkey: Bool,
+        activationMode: ActivationMode,
+        holdThresholdMs: Int,
+        originalEvent: CGEvent,
+        onStop: () -> Void
+    ) -> Unmanaged<CGEvent>? {
+        if isHoldCandidate {
+            let releasedKey = (type == .keyUp && keyCode == expectedKey)
+            let releasedModifier = (type == .flagsChanged && !expectedMods.isEmpty && !flags.contains(expectedMods))
+
+            if releasedKey || releasedModifier {
+                isHoldCandidate = false
+                let elapsedMs = Date().timeIntervalSince(pressStartTime) * 1000.0
+                if activationMode == .holdOnly || elapsedMs >= Double(holdThresholdMs) {
+                    activeMode = nil
+                    onStop()
+                }
+                // Otherwise < threshold in holdOrToggle -> stay active in latched toggle mode
+            }
+            if suppressedTriggerKeys[keyCode] != nil {
+                if type == .keyDown {
+                    return nil
+                }
+                if type == .keyUp {
+                    suppressedTriggerKeys.removeValue(forKey: keyCode)
+                    return nil
+                }
+            }
+            if type == .keyDown && matchesHotkey {
                 return nil
             }
-            return Unmanaged.passUnretained(event)
+            return Unmanaged.passUnretained(originalEvent)
+        } else {
+            if suppressedTriggerKeys[keyCode] != nil {
+                if type == .keyDown && isRepeat {
+                    return nil
+                }
+                if type == .keyUp {
+                    suppressedTriggerKeys.removeValue(forKey: keyCode)
+                    return nil
+                }
+            }
+            if type == .keyDown && !isRepeat && matchesHotkey {
+                suppressedTriggerKeys[keyCode] = Date()
+                activeMode = nil
+                onStop()
+                return nil
+            }
+            return Unmanaged.passUnretained(originalEvent)
         }
     }
 }

@@ -188,17 +188,18 @@ final class UpdateManager: NSObject, ObservableObject {
             ])
         }
 
+        let ver = Self.normalizeVersion(tag)
         let base = "https://github.com/\(Self.githubOwner)/\(Self.githubRepo)/releases/download/\(tag)"
-        guard let zipURL = URL(string: "\(base)/WhiteDictate-macOS-arm64.zip") else {
+        guard let zipURL = URL(string: "\(base)/WhiteDictate-\(ver)-macOS-arm64.zip") else {
             throw NSError(domain: "WhiteDictate.Updater", code: 2, userInfo: [
                 NSLocalizedDescriptionKey: "Invalid release download URL."
             ])
         }
-        let shaURL = URL(string: "\(base)/WhiteDictate-macOS-arm64.zip.sha256")
+        let shaURL = URL(string: "\(base)/WhiteDictate-\(ver)-macOS-arm64.zip.sha256")
 
         return ReleaseUpdateInfo(
             tagName: tag,
-            version: Self.normalizeVersion(tag),
+            version: ver,
             releaseNotes: "",
             htmlURL: finalURL,
             zipDownloadURL: zipURL,
@@ -217,9 +218,18 @@ final class UpdateManager: NSObject, ObservableObject {
             try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
             let zipFile = workDir.appendingPathComponent("WhiteDictate.zip")
+            var resolvedShaURL = info.sha256DownloadURL
             var zipReq = URLRequest(url: info.zipDownloadURL)
             zipReq.timeoutInterval = 120
-            let (tmpZip, zipResp) = try await URLSession.shared.download(for: zipReq)
+            var (tmpZip, zipResp) = try await URLSession.shared.download(for: zipReq)
+            if let http = zipResp as? HTTPURLResponse, http.statusCode == 404,
+               info.zipDownloadURL.lastPathComponent != "WhiteDictate-macOS-arm64.zip" {
+                let legacyZipURL = info.zipDownloadURL.deletingLastPathComponent().appendingPathComponent("WhiteDictate-macOS-arm64.zip")
+                var legacyReq = URLRequest(url: legacyZipURL)
+                legacyReq.timeoutInterval = 120
+                (tmpZip, zipResp) = try await URLSession.shared.download(for: legacyReq)
+                resolvedShaURL = info.zipDownloadURL.deletingLastPathComponent().appendingPathComponent("WhiteDictate-macOS-arm64.zip.sha256")
+            }
             if let http = zipResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 throw NSError(domain: "WhiteDictate.Updater", code: http.statusCode, userInfo: [
                     NSLocalizedDescriptionKey: "Failed to download update (HTTP \(http.statusCode))."
@@ -229,7 +239,7 @@ final class UpdateManager: NSObject, ObservableObject {
             status = .downloading(0.62, info)
 
             // Verify SHA-256 checksum if published alongside release
-            if let shaURL = info.sha256DownloadURL {
+            if let shaURL = resolvedShaURL {
                 let (shaData, shaResp) = try await URLSession.shared.data(from: shaURL)
                 if let http = shaResp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                    let expected = String(data: shaData, encoding: .utf8)?
