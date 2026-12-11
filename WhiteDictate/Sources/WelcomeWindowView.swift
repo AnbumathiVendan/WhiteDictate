@@ -16,8 +16,10 @@ final class WelcomeLocalState: ObservableObject {
 }
 
 struct LivingWaveformLogo: View {
+    @Environment(\.appearsActive) private var appearsActive
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !appearsActive)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             let baseHeights: [CGFloat] = [7, 13, 19, 23, 19, 13, 7]
 
@@ -74,6 +76,7 @@ struct WelcomeExperienceView: View {
     @ObservedObject var notetakerManager: NotetakerManager
     @ObservedObject var localState: WelcomeLocalState
     @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.appearsActive) private var appearsActive
 
     let onFinish: () -> Void
 
@@ -241,11 +244,34 @@ struct WelcomeExperienceView: View {
         .onAppear {
             hotkeyManager.refreshTrustStatus()
             localState.hasMicPermission = AudioRecorder.hasPermission()
-            withAnimation(.easeInOut(duration: 4.5).repeatForever(autoreverses: true)) {
-                localState.glowPhase = true
+            if appearsActive {
+                withAnimation(.easeInOut(duration: 4.5).repeatForever(autoreverses: true)) {
+                    localState.glowPhase = true
+                }
+            }
+        }
+        .onChange(of: appearsActive) { _, active in
+            if active {
+                withAnimation(.easeInOut(duration: 4.5).repeatForever(autoreverses: true)) {
+                    localState.glowPhase = true
+                }
+            } else {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    localState.glowPhase = false
+                }
+            }
+        }
+        .onDisappear {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                localState.glowPhase = false
             }
         }
         .onReceive(Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()) { _ in
+            guard appearsActive else { return }
             let mic = AudioRecorder.hasPermission()
             if mic != localState.hasMicPermission {
                 localState.hasMicPermission = mic

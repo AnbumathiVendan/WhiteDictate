@@ -142,8 +142,23 @@ struct OverlayView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: viewModel.showDeleteConfirmation)
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: dockWidth)
         .onAppear {
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                viewModel.pulseDot = true
+            if viewModel.isVisible {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    viewModel.pulseDot = true
+                }
+            }
+        }
+        .onChange(of: viewModel.isVisible) { _, visible in
+            if visible {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    viewModel.pulseDot = true
+                }
+            } else {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    viewModel.pulseDot = false
+                }
             }
         }
     }
