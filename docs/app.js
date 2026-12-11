@@ -1,10 +1,28 @@
 const REPO = "AnbumathiVendan/WhiteDictate";
 const LATEST_API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const RELEASES_URL = `https://github.com/${REPO}/releases`;
-const LATEST_DMG_URL = `https://github.com/${REPO}/releases/latest/download/WhiteDictate-macOS-arm64.dmg`;
-const LATEST_ZIP_URL = `https://github.com/${REPO}/releases/latest/download/WhiteDictate-macOS-arm64.zip`;
+const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
 
-async function hydrateLatestRelease() {
+function parseSemver(tag) {
+  return String(tag || "")
+    .replace(/^v/i, "")
+    .split(".")
+    .map((n) => parseInt(n, 10) || 0);
+}
+
+function isNewerVersion(candidateTag, currentTag) {
+  if (!currentTag) return true;
+  const a = parseSemver(candidateTag);
+  const b = parseSemver(currentTag);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av !== bv) return av > bv;
+  }
+  return false;
+}
+
+function applyReleaseData(data) {
   const versionPill = document.getElementById("version-pill");
   const dmgBtn = document.getElementById("download-dmg-btn");
   const dmgLabel = document.getElementById("download-dmg-label");
@@ -14,19 +32,60 @@ async function hydrateLatestRelease() {
   const releaseNotes = document.getElementById("release-notes");
   const releaseLink = document.getElementById("release-page-link");
 
+  const tag = data.tag_name || "latest";
+  versionPill.textContent = `Latest ${tag} • Apple Silicon macOS`;
+  releaseTitle.textContent = data.name || `WhiteDictate ${tag}`;
+  releaseLink.href = data.html_url || RELEASES_URL;
+
+  if (data.dmg_url) {
+    dmgBtn.href = data.dmg_url;
+    const mb = Math.round((data.dmg_size || 0) / (1024 * 1024));
+    dmgLabel.textContent = mb > 0 ? `Download ${tag} (.dmg • ${mb} MB)` : `Download ${tag} (.dmg)`;
+  } else if (data.zip_url) {
+    dmgBtn.href = data.zip_url;
+    dmgLabel.textContent = `Download ${tag} (.zip)`;
+  } else {
+    dmgBtn.href = data.html_url || RELEASES_URL;
+  }
+
+  if (data.zip_url) {
+    zipBtn.href = data.zip_url;
+    zipLabel.textContent = "Download .zip Archive";
+  }
+
+  const body = (data.body || "").trim();
+  releaseNotes.textContent = body || "Automated macOS Apple Silicon release built via GitHub Actions.";
+}
+
+async function hydrateLatestRelease() {
+  let currentTag = "";
+
+  // 1. Load self-hosted docs/latest.json first (never rate-limited by GitHub API)
+  try {
+    const localRes = await fetch(`./latest.json?t=${Date.now()}`, { cache: "no-store" });
+    if (localRes.ok) {
+      const localData = await localRes.json();
+      if (localData && localData.tag_name) {
+        currentTag = localData.tag_name;
+        applyReleaseData(localData);
+      }
+    }
+  } catch {
+    // Keep static HTML defaults if local latest.json is unavailable
+  }
+
+  // 2. Optionally check GitHub API for release notes or a newer tag
   try {
     const res = await fetch(LATEST_API, {
       cache: "no-store",
       headers: { Accept: "application/vnd.github+json" },
     });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
+    if (!res.ok) return;
+
     const rel = await res.json();
-    const tag = rel.tag_name || "latest";
+    const tag = rel.tag_name || "";
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
 
-    // Prefer versioned asset name (e.g. WhiteDictate-1.1.0-macOS-arm64.dmg) when present
     const dmgAsset =
       assets.find((a) => a.name && a.name.toLowerCase().endsWith(".dmg") && /\d+\.\d+/.test(a.name)) ||
       assets.find((a) => a.name && a.name.toLowerCase().endsWith(".dmg"));
@@ -34,37 +93,20 @@ async function hydrateLatestRelease() {
       assets.find((a) => a.name && a.name.toLowerCase().endsWith(".zip") && /\d+\.\d+/.test(a.name)) ||
       assets.find((a) => a.name && a.name.toLowerCase().endsWith(".zip"));
 
-    versionPill.textContent = `Latest ${tag} • Apple Silicon macOS`;
-    releaseTitle.textContent = rel.name || `WhiteDictate ${tag}`;
-    releaseLink.href = rel.html_url || RELEASES_URL;
-
-    if (dmgAsset) {
-      dmgBtn.href = dmgAsset.browser_download_url;
-      const mb = Math.round((dmgAsset.size || 0) / (1024 * 1024));
-      dmgLabel.textContent = mb > 0 ? `Download ${tag} (.dmg • ${mb} MB)` : `Download ${tag} (.dmg)`;
-    } else if (zipAsset) {
-      dmgBtn.href = zipAsset.browser_download_url;
-      dmgLabel.textContent = `Download ${tag} (.zip)`;
-    } else {
-      dmgBtn.href = rel.html_url || RELEASES_URL;
+    if (!currentTag || tag === currentTag || isNewerVersion(tag, currentTag)) {
+      applyReleaseData({
+        tag_name: tag || currentTag,
+        name: rel.name,
+        html_url: rel.html_url,
+        dmg_url: dmgAsset?.browser_download_url,
+        dmg_size: dmgAsset?.size,
+        zip_url: zipAsset?.browser_download_url,
+        zip_size: zipAsset?.size,
+        body: rel.body,
+      });
     }
-
-    if (zipAsset) {
-      zipBtn.href = zipAsset.browser_download_url;
-      zipLabel.textContent = "Download .zip Archive";
-    }
-
-    const body = (rel.body || "").trim();
-    releaseNotes.textContent = body || "Automated macOS Apple Silicon release built via GitHub Actions.";
   } catch {
-    versionPill.textContent = "Latest Release • Apple Silicon macOS";
-    dmgBtn.href = LATEST_DMG_URL;
-    dmgLabel.textContent = "Download Latest (.dmg)";
-    zipBtn.href = LATEST_ZIP_URL;
-    zipLabel.textContent = "Download Latest (.zip)";
-    releaseTitle.textContent = "Latest Release";
-    releaseNotes.textContent =
-      "Download the latest macOS Apple Silicon build above, or view all releases on GitHub.";
+    // Rate-limited or offline: keep docs/latest.json values intact
   }
 }
 

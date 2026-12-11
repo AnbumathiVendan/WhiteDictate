@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 jobs:
   build-macos:
@@ -80,6 +81,7 @@ jobs:
             -ov -format UDZO \
             "dist/$DMG_VER"
           cp "dist/$DMG_VER" "dist/$DMG_LATEST"
+          rm -rf dmg-stage
 
           (cd dist && shasum -a 256 "$ZIP_VER" > "${ZIP_VER}.sha256")
           (cd dist && shasum -a 256 "$DMG_VER" > "${DMG_VER}.sha256")
@@ -101,3 +103,79 @@ jobs:
             dist/WhiteDictate-macOS-arm64.dmg.sha256
             dist/WhiteDictate-macOS-arm64.zip
             dist/WhiteDictate-macOS-arm64.zip.sha256
+
+      - name: Update website latest.json and fallback links
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.ver.outputs.tag }}
+          REL_VER: ${{ steps.ver.outputs.version }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          DMG_NAME="WhiteDictate-${REL_VER}-macOS-arm64.dmg"
+          ZIP_NAME="WhiteDictate-${REL_VER}-macOS-arm64.zip"
+          DMG_SIZE=$(stat -f%z "dist/${DMG_NAME}")
+          ZIP_SIZE=$(stat -f%z "dist/${ZIP_NAME}")
+
+          git fetch origin main --depth=1
+          git checkout -B main origin/main
+
+          python3 - "$REL_TAG" "$REL_VER" "$REPO_SLUG" "$DMG_NAME" "$DMG_SIZE" "$ZIP_NAME" "$ZIP_SIZE" <<'PY'
+          import json, pathlib, re, sys
+
+          tag, ver, repo, dmg_name, dmg_size, zip_name, zip_size = sys.argv[1:]
+          dmg_size = int(dmg_size)
+          zip_size = int(zip_size)
+          dmg_url = f"https://github.com/{repo}/releases/download/{tag}/{dmg_name}"
+          zip_url = f"https://github.com/{repo}/releases/download/{tag}/{zip_name}"
+
+          latest_path = pathlib.Path("docs/latest.json")
+          latest = {
+              "tag_name": tag,
+              "version": ver,
+              "name": f"WhiteDictate {tag}",
+              "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "dmg_name": dmg_name,
+              "dmg_url": dmg_url,
+              "dmg_size": dmg_size,
+              "zip_name": zip_name,
+              "zip_url": zip_url,
+              "zip_size": zip_size,
+              "body": "Automated macOS Apple Silicon release built via GitHub Actions.",
+          }
+          latest_path.write_text(json.dumps(latest, indent=2) + "\n")
+
+          index_path = pathlib.Path("docs/index.html")
+          if index_path.exists():
+              mb = max(1, round(dmg_size / (1024 * 1024)))
+              html = index_path.read_text()
+              html = re.sub(
+                  r'(<span id="version-pill">)[^<]*(</span>)',
+                  rf'\g<1>Latest {tag} • Apple Silicon macOS\g<2>',
+                  html,
+              )
+              html = re.sub(
+                  r'(<a id="download-dmg-btn"[^>]*href=")[^"]*(")',
+                  rf'\g<1>{dmg_url}\g<2>',
+                  html,
+              )
+              html = re.sub(
+                  r'(<span id="download-dmg-label">)[^<]*(</span>)',
+                  rf'\g<1>Download {tag} (.dmg • {mb} MB)\g<2>',
+                  html,
+              )
+              html = re.sub(
+                  r'(<a id="download-zip-btn"[^>]*href=")[^"]*(")',
+                  rf'\g<1>{zip_url}\g<2>',
+                  html,
+              )
+              index_path.write_text(html)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/latest.json docs/index.html
+          if ! git diff --cached --quiet; then
+            git commit -m "Update website download links for ${REL_TAG} [skip ci]"
+            git push origin main
+            gh api -X POST "repos/${REPO_SLUG}/pages/builds" >/dev/null 2>&1 || true
+          fi
