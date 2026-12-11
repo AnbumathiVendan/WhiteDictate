@@ -61,24 +61,30 @@ jobs:
       - name: Package .zip, .dmg, and SHA-256 checksums
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          DMG_NAME="WhiteDictate-${VER}-macOS-arm64.dmg"
-          ZIP_NAME="WhiteDictate-${VER}-macOS-arm64.zip"
+          DMG_VER="WhiteDictate-${VER}-macOS-arm64.dmg"
+          ZIP_VER="WhiteDictate-${VER}-macOS-arm64.zip"
+          DMG_LATEST="WhiteDictate-macOS-arm64.dmg"
+          ZIP_LATEST="WhiteDictate-macOS-arm64.zip"
           mkdir -p dist dmg-stage
           cp -R WhiteDictate/build/WhiteDictate.app dmg-stage/
           ln -s /Applications dmg-stage/Applications
 
           ditto -c -k --sequesterRsrc --keepParent \
             WhiteDictate/build/WhiteDictate.app \
-            "dist/$ZIP_NAME"
+            "dist/$ZIP_VER"
+          cp "dist/$ZIP_VER" "dist/$ZIP_LATEST"
 
           hdiutil create \
             -volname "WhiteDictate ${VER}" \
             -srcfolder dmg-stage \
             -ov -format UDZO \
-            "dist/$DMG_NAME"
+            "dist/$DMG_VER"
+          cp "dist/$DMG_VER" "dist/$DMG_LATEST"
 
-          (cd dist && shasum -a 256 "$ZIP_NAME" > "${ZIP_NAME}.sha256")
-          (cd dist && shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256")
+          (cd dist && shasum -a 256 "$ZIP_VER" > "${ZIP_VER}.sha256")
+          (cd dist && shasum -a 256 "$DMG_VER" > "${DMG_VER}.sha256")
+          (cd dist && shasum -a 256 "$ZIP_LATEST" > "${ZIP_LATEST}.sha256")
+          (cd dist && shasum -a 256 "$DMG_LATEST" > "${DMG_LATEST}.sha256")
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -91,3 +97,7 @@ jobs:
             dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.dmg.sha256
             dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.zip
             dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.zip.sha256
+            dist/WhiteDictate-macOS-arm64.dmg
+            dist/WhiteDictate-macOS-arm64.dmg.sha256
+            dist/WhiteDictate-macOS-arm64.zip
+            dist/WhiteDictate-macOS-arm64.zip.sha256

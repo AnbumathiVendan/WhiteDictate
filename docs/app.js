@@ -1,10 +1,8 @@
 const REPO = "AnbumathiVendan/WhiteDictate";
 const LATEST_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
-const FALLBACK_VERSION = "1.1.0";
-const FALLBACK_TAG = `v${FALLBACK_VERSION}`;
-const FALLBACK_DMG_URL = `https://github.com/${REPO}/releases/download/${FALLBACK_TAG}/WhiteDictate-${FALLBACK_VERSION}-macOS-arm64.dmg`;
-const FALLBACK_ZIP_URL = `https://github.com/${REPO}/releases/download/${FALLBACK_TAG}/WhiteDictate-${FALLBACK_VERSION}-macOS-arm64.zip`;
+const LATEST_DMG_URL = `https://github.com/${REPO}/releases/latest/download/WhiteDictate-macOS-arm64.dmg`;
+const LATEST_ZIP_URL = `https://github.com/${REPO}/releases/latest/download/WhiteDictate-macOS-arm64.zip`;
 
 async function hydrateLatestRelease() {
   const versionPill = document.getElementById("version-pill");
@@ -25,11 +23,16 @@ async function hydrateLatestRelease() {
       throw new Error(`HTTP ${res.status}`);
     }
     const rel = await res.json();
-    const tag = rel.tag_name || "v1.0.0";
+    const tag = rel.tag_name || "latest";
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
 
-    const dmgAsset = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".dmg"));
-    const zipAsset = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".zip"));
+    // Prefer versioned asset name (e.g. WhiteDictate-1.1.0-macOS-arm64.dmg) when present
+    const dmgAsset =
+      assets.find((a) => a.name && a.name.toLowerCase().endsWith(".dmg") && /\d+\.\d+/.test(a.name)) ||
+      assets.find((a) => a.name && a.name.toLowerCase().endsWith(".dmg"));
+    const zipAsset =
+      assets.find((a) => a.name && a.name.toLowerCase().endsWith(".zip") && /\d+\.\d+/.test(a.name)) ||
+      assets.find((a) => a.name && a.name.toLowerCase().endsWith(".zip"));
 
     versionPill.textContent = `Latest ${tag} • Apple Silicon macOS`;
     releaseTitle.textContent = rel.name || `WhiteDictate ${tag}`;
@@ -54,12 +57,12 @@ async function hydrateLatestRelease() {
     const body = (rel.body || "").trim();
     releaseNotes.textContent = body || "Automated macOS Apple Silicon release built via GitHub Actions.";
   } catch {
-    versionPill.textContent = `Latest ${FALLBACK_TAG} • Apple Silicon macOS`;
-    dmgBtn.href = FALLBACK_DMG_URL;
-    dmgLabel.textContent = `Download ${FALLBACK_TAG} (.dmg)`;
-    zipBtn.href = FALLBACK_ZIP_URL;
-    zipLabel.textContent = `Download ${FALLBACK_TAG} (.zip)`;
-    releaseTitle.textContent = `WhiteDictate ${FALLBACK_TAG}`;
+    versionPill.textContent = "Latest Release • Apple Silicon macOS";
+    dmgBtn.href = LATEST_DMG_URL;
+    dmgLabel.textContent = "Download Latest (.dmg)";
+    zipBtn.href = LATEST_ZIP_URL;
+    zipLabel.textContent = "Download Latest (.zip)";
+    releaseTitle.textContent = "Latest Release";
     releaseNotes.textContent =
       "Download the latest macOS Apple Silicon build above, or view all releases on GitHub.";
   }
