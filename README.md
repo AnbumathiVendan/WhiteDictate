@@ -21,7 +21,7 @@ Fast, private, on-device macOS voice dictation powered by **Parakeet Unified 0.6
 
 ## Installing on macOS
 
-1. Download `WhiteDictate-1.1.0-macOS-arm64.dmg` from the [website](https://anbumathivendan.github.io/WhiteDictate/) or [GitHub Releases](https://github.com/AnbumathiVendan/WhiteDictate/releases).
+1. Download the latest `WhiteDictate-<version>-macOS-arm64.dmg` from the [website](https://anbumathivendan.github.io/WhiteDictate/) or [GitHub Releases](https://github.com/AnbumathiVendan/WhiteDictate/releases).
 2. Drag **WhiteDictate.app** into **Applications**.
 3. Because public builds are ad-hoc signed without a paid Apple Developer certificate, on first launch either:
    - Right-click `WhiteDictate.app` → **Open**, or run:

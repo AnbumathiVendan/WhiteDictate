@@ -2,6 +2,13 @@ import AppKit
 import CommonCrypto
 import Foundation
 
+struct WhatsNewInfo: Equatable, Identifiable {
+    var id: String { version }
+    let version: String
+    var notes: String
+    let htmlURL: URL
+}
+
 struct ReleaseUpdateInfo: Equatable {
     let tagName: String
     let version: String
@@ -26,9 +33,26 @@ final class UpdateManager: NSObject, ObservableObject {
     static let githubOwner = "AnbumathiVendan"
     static let githubRepo = "WhiteDictate"
     private static let lastVersionDefaultsKey = "WhiteDictateLastLaunchedVersion"
+    private static let pendingWhatsNewVersionKey = "WhiteDictatePendingWhatsNewVersion"
+    private static let pendingWhatsNewNotesKey = "WhiteDictatePendingWhatsNewNotes"
+    private static let pendingWhatsNewURLKey = "WhiteDictatePendingWhatsNewURL"
+
+    private static let builtInChangelog: [String: String] = [
+        "1.1.2": """
+        • Post-update What's New dialog showing changes right after updating
+        • Direct GitHub repository link button in the title bar
+        • Gemini Flash-Lite (gemini-flash-lite-latest) set as the default Gemini model
+        • Curated 3-model Gemini selector with expandable list for remaining current models
+        """,
+        "1.1.1": """
+        • Fixed ~14% background idle CPU usage by pausing hidden overlay and welcome animations
+        • Improved reliability of versioned DMG downloads from the website
+        """
+    ]
 
     @Published private(set) var status: UpdateStatus = .idle
     @Published private(set) var lastCheckedDate: Date?
+    @Published var pendingWhatsNew: WhatsNewInfo?
 
     private let settingsStore: SettingsStore
     private let canApplyUpdateNow: () -> Bool
@@ -61,12 +85,89 @@ final class UpdateManager: NSObject, ObservableObject {
     }
 
     /// Returns true once after the running app version increased compared to the previous launch.
+    /// Also populates `pendingWhatsNew` so existing users see what changed after updating.
     func consumeDidJustUpdateFlag() -> Bool {
         let prev = UserDefaults.standard.string(forKey: Self.lastVersionDefaultsKey)
         let current = currentVersion
         UserDefaults.standard.set(current, forKey: Self.lastVersionDefaultsKey)
         guard let prev, !prev.isEmpty else { return false }
-        return Self.compareVersions(current, prev) == .orderedDescending
+        let upgraded = Self.compareVersions(current, prev) == .orderedDescending
+        if upgraded {
+            preparePostUpdateWhatsNew(for: current)
+        }
+        return upgraded
+    }
+
+    func dismissWhatsNew() {
+        pendingWhatsNew = nil
+    }
+
+    private func preparePostUpdateWhatsNew(for version: String) {
+        let defaults = UserDefaults.standard
+        let savedVer = defaults.string(forKey: Self.pendingWhatsNewVersionKey)
+        let savedNotes = defaults.string(forKey: Self.pendingWhatsNewNotesKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let savedURLStr = defaults.string(forKey: Self.pendingWhatsNewURLKey)
+        defaults.removeObject(forKey: Self.pendingWhatsNewVersionKey)
+        defaults.removeObject(forKey: Self.pendingWhatsNewNotesKey)
+        defaults.removeObject(forKey: Self.pendingWhatsNewURLKey)
+
+        let norm = Self.normalizeVersion(version)
+        let builtIn = Self.builtInChangelog[norm]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let defaultTagURL = URL(string: "https://github.com/\(Self.githubOwner)/\(Self.githubRepo)/releases/tag/v\(norm)")!
+        let resolvedURL = savedURLStr.flatMap(URL.init(string:)) ?? defaultTagURL
+
+        let resolvedNotes: String
+        let needsRemoteFetch: Bool
+        if savedVer == version, !savedNotes.isEmpty {
+            resolvedNotes = savedNotes
+            needsRemoteFetch = false
+        } else if !builtIn.isEmpty {
+            resolvedNotes = builtIn
+            needsRemoteFetch = false
+        } else {
+            resolvedNotes = "Updated to WhiteDictate v\(norm) with improvements and bug fixes."
+            needsRemoteFetch = true
+        }
+
+        pendingWhatsNew = WhatsNewInfo(version: norm, notes: resolvedNotes, htmlURL: resolvedURL)
+
+        if needsRemoteFetch {
+            Task { [weak self] in
+                await self?.hydrateReleaseNotesForTag("v\(norm)", version: norm)
+            }
+        }
+    }
+
+    private func hydrateReleaseNotesForTag(_ tag: String, version: String) async {
+        guard let url = URL(string: "https://api.github.com/repos/\(Self.githubOwner)/\(Self.githubRepo)/releases/tags/\(tag)") else {
+            return
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("WhiteDictate/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else {
+            return
+        }
+        struct TagRelease: Decodable {
+            let body: String?
+            let html_url: String?
+        }
+        if let decoded = try? JSONDecoder().decode(TagRelease.self, from: data),
+           let body = decoded.body?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !body.isEmpty,
+           var current = pendingWhatsNew,
+           current.version == version {
+            current.notes = body
+            pendingWhatsNew = WhatsNewInfo(
+                version: version,
+                notes: body,
+                htmlURL: decoded.html_url.flatMap(URL.init(string:)) ?? current.htmlURL
+            )
+        }
     }
 
     func checkForUpdates(userInitiated: Bool) {
@@ -284,6 +385,10 @@ final class UpdateManager: NSObject, ObservableObject {
                 }
                 return URL(fileURLWithPath: "/Applications/WhiteDictate.app")
             }()
+
+            UserDefaults.standard.set(info.version, forKey: Self.pendingWhatsNewVersionKey)
+            UserDefaults.standard.set(info.releaseNotes, forKey: Self.pendingWhatsNewNotesKey)
+            UserDefaults.standard.set(info.htmlURL.absoluteString, forKey: Self.pendingWhatsNewURLKey)
 
             try launchSelfReplaceScript(stagedApp: newAppURL, targetApp: targetBundleURL, workDir: workDir)
             NSApp.terminate(nil)

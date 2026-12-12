@@ -231,9 +231,10 @@ enum AIPostProcessor {
                 let methods = entry.supportedGenerationMethods ?? []
                 return methods.isEmpty || methods.contains("generateContent")
             }
-            return filtered.map { entry in
+            let rawIDs = filtered.map { entry in
                 entry.name.hasPrefix("models/") ? String(entry.name.dropFirst(7)) : entry.name
-            }.filter { $0.contains("gemini") }
+            }
+            return orderGoogleModels(rawIDs.filter { isRelevantGoogleTextModel($0) })
         case .openai, .anthropic, .local:
             struct ListResp: Decodable {
                 struct Entry: Decodable { let id: String }
@@ -553,22 +554,68 @@ enum AIPostProcessor {
         }
     }
 
-    static func preferredGoogleModel(from available: [String], excluding excluded: String? = nil) -> String? {
-        let candidates = available.filter { $0 != excluded }
-        let preferredOrder = [
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.0-flash",
+    static func isRelevantGoogleTextModel(_ modelID: String) -> Bool {
+        let id = modelID.lowercased()
+        guard id.contains("gemini") else { return false }
+
+        // Exclude deprecated 1.x / 2.x generations
+        if id.hasPrefix("gemini-1.") || id.hasPrefix("gemini-2.") || id == "gemini-pro" || id == "gemini-pro-vision" {
+            return false
+        }
+
+        // Exclude non-text/specialty modalities (TTS, image, live audio/video, embeddings, etc.)
+        let excludedTokens = [
+            "tts", "image", "live", "embedding", "aqa", "robotics",
+            "nano-banana", "omni", "transcribe", "vision", "computer-use",
+            "audio", "learnlm", "exp-"
+        ]
+        if excludedTokens.contains(where: { id.contains($0) }) {
+            return false
+        }
+        return true
+    }
+
+    static func orderGoogleModels(_ models: [String]) -> [String] {
+        let priority = [
+            "gemini-flash-lite-latest",
+            "gemini-flash-latest",
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash-lite",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
+            "gemini-4-neon",
+            "gemini-4-argon",
+            "gemini-4-carbon",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-pro-preview"
+        ]
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for p in priority where models.contains(p) && seen.insert(p).inserted {
+            ordered.append(p)
+        }
+        for m in models where seen.insert(m).inserted {
+            ordered.append(m)
+        }
+        return ordered
+    }
+
+    static func preferredGoogleModel(from available: [String], excluding excluded: String? = nil) -> String? {
+        let candidates = available.filter { $0 != excluded && isRelevantGoogleTextModel($0) }
+        let preferredOrder = [
+            "gemini-flash-lite-latest",
             "gemini-3.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
         ]
         for pref in preferredOrder {
             if let match = candidates.first(where: { $0 == pref }) {
                 return match
             }
         }
-        if let anyFlash = candidates.first(where: { $0.contains("flash") && !$0.contains("tts") && !$0.contains("image") && !$0.contains("live") }) {
+        if let anyFlash = candidates.first(where: { $0.contains("flash") }) {
             return anyFlash
         }
         return candidates.first

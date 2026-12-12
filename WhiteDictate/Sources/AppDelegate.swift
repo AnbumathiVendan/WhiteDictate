@@ -115,8 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !AudioRecorder.hasPermission() {
                 AudioRecorder.requestPermission { _ in }
             }
-            // After updating an ad-hoc/unsigned macOS app, Accessibility TCC may reset; surface the main window & prompt if needed.
-            if justUpdated && (!hotkeys.isAccessibilityTrusted || !AudioRecorder.hasPermission()) {
+            // Show What's New after an update (and prompt for Accessibility if macOS TCC reset for the updated binary).
+            if justUpdated {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                     self?.openMainWindow(tab: 0)
                     if self?.hotkeyManager.isAccessibilityTrusted == false {

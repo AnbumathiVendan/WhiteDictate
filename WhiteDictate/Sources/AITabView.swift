@@ -13,6 +13,7 @@ final class AITabLocalState: ObservableObject {
     @Published var testError: String?
     @Published var isTesting: Bool = false
     @Published var validationByProvider: [AIProviderKind: APIKeyValidationState] = [:]
+    @Published var expandedModelsByProvider: [AIProviderKind: Bool] = [:]
     var validationTasks: [AIProviderKind: Task<Void, Never>] = [:]
 }
 
@@ -357,27 +358,88 @@ struct AITabView: View {
                         .background(inputFieldBackground)
 
                         let discovered = secretsStore.discoveredModelsByProvider[selectedProvider] ?? []
-                        let chips = selectedProvider == .local && !localState.discoveredLocalModels.isEmpty
-                            ? localState.discoveredLocalModels
-                            : (!discovered.isEmpty ? discovered : selectedProvider.presetModels)
-                        if !chips.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(chips, id: \.self) { modelID in
-                                        let active = settingsStore.settings.selectedModel(for: selectedProvider) == modelID
-                                        Button(modelID) {
-                                            settingsStore.settings.aiModelByProvider[selectedProvider.rawValue] = modelID
+                        let rawChips: [String] = {
+                            if selectedProvider == .local && !localState.discoveredLocalModels.isEmpty {
+                                return localState.discoveredLocalModels
+                            }
+                            if selectedProvider == .google {
+                                let filteredDiscovered = discovered.filter { AIPostProcessor.isRelevantGoogleTextModel($0) }
+                                return filteredDiscovered.isEmpty
+                                    ? selectedProvider.presetModels
+                                    : AIPostProcessor.orderGoogleModels(filteredDiscovered)
+                            }
+                            return !discovered.isEmpty ? discovered : selectedProvider.presetModels
+                        }()
+                        if !rawChips.isEmpty {
+                            let isGoogle = selectedProvider == .google
+                            let isExpanded = localState.expandedModelsByProvider[selectedProvider] ?? false
+                            let hasOverflow = isGoogle && rawChips.count > 3
+                            let visibleChips = (hasOverflow && !isExpanded) ? Array(rawChips.prefix(3)) : rawChips
+
+                            if hasOverflow && isExpanded {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    LazyVGrid(
+                                        columns: [GridItem(.adaptive(minimum: 158), spacing: 6)],
+                                        alignment: .leading,
+                                        spacing: 6
+                                    ) {
+                                        ForEach(visibleChips, id: \.self) { modelID in
+                                            modelChipButton(modelID)
                                         }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 11, weight: active ? .semibold : .medium, design: .monospaced))
-                                        .foregroundStyle(active ? Color.white : primaryText)
+                                    }
+
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            localState.expandedModelsByProvider[selectedProvider] = false
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("Show fewer models")
+                                            Image(systemName: "chevron.up")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                        }
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(secondaryText)
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 4)
                                         .background(
                                             Capsule(style: .continuous)
-                                                .fill(active ? accentBlue : cardFill)
+                                                .fill(cardFill)
                                                 .overlay(Capsule(style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
                                         )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            } else {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(visibleChips, id: \.self) { modelID in
+                                            modelChipButton(modelID)
+                                        }
+
+                                        if hasOverflow {
+                                            Button {
+                                                withAnimation(.easeInOut(duration: 0.18)) {
+                                                    localState.expandedModelsByProvider[selectedProvider] = true
+                                                }
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    Text("+\(rawChips.count - 3) more")
+                                                    Image(systemName: "chevron.down")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                }
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(secondaryText)
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 4)
+                                                .background(
+                                                    Capsule(style: .continuous)
+                                                        .fill(cardFill)
+                                                        .overlay(Capsule(style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                                                )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
                                 }
                             }
@@ -705,6 +767,24 @@ struct AITabView: View {
                 }
             }
         }
+    }
+
+    private func modelChipButton(_ modelID: String) -> some View {
+        let active = settingsStore.settings.selectedModel(for: selectedProvider) == modelID
+        return Button(modelID) {
+            settingsStore.settings.aiModelByProvider[selectedProvider.rawValue] = modelID
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: active ? .semibold : .medium, design: .monospaced))
+        .foregroundStyle(active ? Color.white : primaryText)
+        .lineLimit(1)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+            Capsule(style: .continuous)
+                .fill(active ? accentBlue : cardFill)
+                .overlay(Capsule(style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        )
     }
 
     private func syncAPIKeyInput(for provider: AIProviderKind) {

@@ -165,6 +165,138 @@ struct WindowFrostedGlassBackground: NSViewRepresentable {
     }
 }
 
+private struct GitHubMarkIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 24.0
+            var path = Path()
+            // Standard 24x24 GitHub Octocat mark path
+            path.move(to: CGPoint(x: 12, y: 1.27))
+            path.addCurve(
+                to: CGPoint(x: 1.0, y: 12.27),
+                control1: CGPoint(x: 5.92, y: 1.27),
+                control2: CGPoint(x: 1.0, y: 6.19)
+            )
+            path.addCurve(
+                to: CGPoint(x: 8.52, y: 22.71),
+                control1: CGPoint(x: 1.0, y: 17.13),
+                control2: CGPoint(x: 4.15, y: 21.25)
+            )
+            path.addCurve(
+                to: CGPoint(x: 9.24, y: 22.02),
+                control1: CGPoint(x: 9.07, y: 22.81),
+                control2: CGPoint(x: 9.24, y: 22.47)
+            )
+            path.addLine(to: CGPoint(x: 9.24, y: 19.65))
+            path.addCurve(
+                to: CGPoint(x: 5.79, y: 18.23),
+                control1: CGPoint(x: 6.18, y: 20.31),
+                control2: CGPoint(x: 5.79, y: 18.23)
+            )
+            path.addCurve(
+                to: CGPoint(x: 4.56, y: 16.61),
+                control1: CGPoint(x: 5.29, y: 16.96),
+                control2: CGPoint(x: 4.56, y: 16.61)
+            )
+            path.addCurve(
+                to: CGPoint(x: 4.64, y: 16.33),
+                control1: CGPoint(x: 3.56, y: 15.92),
+                control2: CGPoint(x: 4.64, y: 16.33)
+            )
+            path.addCurve(
+                to: CGPoint(x: 6.32, y: 17.46),
+                control1: CGPoint(x: 5.75, y: 16.41),
+                control2: CGPoint(x: 6.32, y: 17.46)
+            )
+            path.addCurve(
+                to: CGPoint(x: 9.3, y: 18.43),
+                control1: CGPoint(x: 7.3, y: 19.14),
+                control2: CGPoint(x: 8.88, y: 18.65)
+            )
+            path.addCurve(
+                to: CGPoint(x: 9.95, y: 16.84),
+                control1: CGPoint(x: 9.4, y: 17.72),
+                control2: CGPoint(x: 9.68, y: 17.24)
+            )
+            path.addCurve(
+                to: CGPoint(x: 4.94, y: 11.42),
+                control1: CGPoint(x: 7.51, y: 16.56),
+                control2: CGPoint(x: 4.94, y: 15.62)
+            )
+            path.addCurve(
+                to: CGPoint(x: 6.08, y: 8.15),
+                control1: CGPoint(x: 4.94, y: 10.22),
+                control2: CGPoint(x: 5.37, y: 9.24)
+            )
+            path.addCurve(
+                to: CGPoint(x: 6.19, y: 4.93),
+                control1: CGPoint(x: 5.97, y: 7.87),
+                control2: CGPoint(x: 5.59, y: 6.73)
+            )
+            path.addCurve(
+                to: CGPoint(x: 9.21, y: 6.08),
+                control1: CGPoint(x: 6.19, y: 4.93),
+                control2: CGPoint(x: 7.12, y: 4.63)
+            )
+            path.addCurve(
+                to: CGPoint(x: 12.0, y: 5.7),
+                control1: CGPoint(x: 10.09, y: 5.83),
+                control2: CGPoint(x: 11.04, y: 5.7)
+            )
+            path.addCurve(
+                to: CGPoint(x: 14.79, y: 6.08),
+                control1: CGPoint(x: 12.96, y: 5.7),
+                control2: CGPoint(x: 13.91, y: 5.83)
+            )
+            path.addCurve(
+                to: CGPoint(x: 17.81, y: 4.93),
+                control1: CGPoint(x: 16.88, y: 4.63),
+                control2: CGPoint(x: 17.81, y: 4.93)
+            )
+            path.addCurve(
+                to: CGPoint(x: 17.92, y: 8.15),
+                control1: CGPoint(x: 18.41, y: 6.73),
+                control2: CGPoint(x: 18.03, y: 7.87)
+            )
+            path.addCurve(
+                to: CGPoint(x: 19.06, y: 11.42),
+                control1: CGPoint(x: 18.63, y: 9.24),
+                control2: CGPoint(x: 19.06, y: 10.22)
+            )
+            path.addCurve(
+                to: CGPoint(x: 14.04, y: 16.83),
+                control1: CGPoint(x: 19.06, y: 15.63),
+                control2: CGPoint(x: 16.49, y: 16.55)
+            )
+            path.addCurve(
+                to: CGPoint(x: 14.76, y: 19.0),
+                control1: CGPoint(x: 14.48, y: 17.21),
+                control2: CGPoint(x: 14.76, y: 17.95)
+            )
+            path.addLine(to: CGPoint(x: 14.76, y: 22.02))
+            path.addCurve(
+                to: CGPoint(x: 15.49, y: 22.71),
+                control1: CGPoint(x: 14.76, y: 22.47),
+                control2: CGPoint(x: 14.93, y: 22.81)
+            )
+            path.addCurve(
+                to: CGPoint(x: 23.0, y: 12.27),
+                control1: CGPoint(x: 19.86, y: 21.25),
+                control2: CGPoint(x: 23.0, y: 17.12)
+            )
+            path.addCurve(
+                to: CGPoint(x: 12, y: 1.27),
+                control1: CGPoint(x: 23.0, y: 6.19),
+                control2: CGPoint(x: 18.08, y: 1.27)
+            )
+            path.closeSubpath()
+
+            context.scaleBy(x: scale, y: scale)
+            context.fill(path, with: .foreground)
+        }
+    }
+}
+
 struct SettingsWindowView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var historyStore: HistoryStore
@@ -259,20 +391,39 @@ struct SettingsWindowView: View {
 
                     Spacer()
 
-                    Button {
-                        cycleTheme()
-                    } label: {
-                        Image(systemName: settingsStore.settings.theme.iconName)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(secondaryText)
-                            .frame(width: 26, height: 26)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(cardFill)
-                            )
+                    HStack(spacing: 8) {
+                        Button {
+                            if let url = URL(string: "https://github.com/AnbumathiVendan/WhiteDictate") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            GitHubMarkIcon()
+                                .frame(width: 14, height: 14)
+                                .foregroundStyle(secondaryText)
+                                .frame(width: 26, height: 26)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(cardFill)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open WhiteDictate on GitHub")
+
+                        Button {
+                            cycleTheme()
+                        } label: {
+                            Image(systemName: settingsStore.settings.theme.iconName)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(secondaryText)
+                                .frame(width: 26, height: 26)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(cardFill)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Theme: \(settingsStore.settings.theme.displayName)")
                     }
-                    .buttonStyle(.plain)
-                    .help("Theme: \(settingsStore.settings.theme.displayName)")
                     .padding(.trailing, 12)
                 }
                 .frame(height: 38)
@@ -337,6 +488,11 @@ struct SettingsWindowView: View {
         } message: {
             let extra = max(0, historyStore.entries.count - 5)
             Text("You currently have \(historyStore.entries.count) recordings. Enabling this will permanently delete \(extra) older recording(s) and their audio files.")
+        }
+        .sheet(item: $updateManager.pendingWhatsNew) { info in
+            WhatsNewSheetView(info: info, isDark: isDark) {
+                updateManager.dismissWhatsNew()
+            }
         }
     }
 
@@ -2249,5 +2405,136 @@ struct SettingsWindowView: View {
         if panel.runModal() == .OK, let url = panel.url {
             try? text.write(to: url, atomically: true, encoding: .utf8)
         }
+    }
+}
+
+private struct WhatsNewSheetView: View {
+    let info: WhatsNewInfo
+    let isDark: Bool
+    let onDismiss: () -> Void
+
+    private var primaryText: Color {
+        isDark ? Color.white.opacity(0.95) : Color(white: 0.08)
+    }
+
+    private var secondaryText: Color {
+        isDark ? Color.white.opacity(0.62) : Color(white: 0.36)
+    }
+
+    private var cardFill: Color {
+        isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)
+    }
+
+    private var cardBorder: Color {
+        isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07))
+                        .frame(width: 44, height: 44)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(cardBorder, lineWidth: 1)
+                        )
+                    Image(systemName: "waveform")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("What's New in WhiteDictate")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(primaryText)
+                        Text("v\(info.version)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(isDark ? Color.black : Color.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isDark ? Color.white : Color(white: 0.12))
+                            )
+                    }
+                    Text("Thanks for updating! Here is what changed in this release.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(secondaryText)
+                }
+
+                Spacer()
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    let lines = info.notes
+                        .components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty }
+                    if lines.isEmpty {
+                        Text("Updated to v\(info.version) with improvements and bug fixes.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(primaryText)
+                    } else {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 13))
+                                .foregroundStyle(primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            .frame(maxWidth: .infinity, minHeight: 130, maxHeight: 230)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(cardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 1)
+                    )
+            )
+
+            HStack {
+                Button {
+                    NSWorkspace.shared.open(info.htmlURL)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("GitHub Release")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(secondaryText)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    onDismiss()
+                } label: {
+                    Text("Continue")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isDark ? Color.black : Color.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isDark ? Color.white : Color(white: 0.12))
+                        )
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .preferredColorScheme(isDark ? .dark : .light)
     }
 }

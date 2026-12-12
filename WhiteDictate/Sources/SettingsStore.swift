@@ -240,7 +240,7 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .off: return ""
         case .appleIntelligence: return "on-device"
-        case .google: return "gemini-2.5-flash"
+        case .google: return "gemini-flash-lite-latest"
         case .openai: return "gpt-4.1-mini"
         case .anthropic: return "claude-sonnet-4-0"
         case .local: return "llama3.2"
@@ -252,7 +252,19 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         case .off, .appleIntelligence:
             return []
         case .google:
-            return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]
+            return [
+                "gemini-flash-lite-latest",
+                "gemini-flash-latest",
+                "gemini-4-hydrogen",
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-4-neon",
+                "gemini-4-argon",
+                "gemini-4-carbon",
+                "gemini-3.1-flash-lite",
+                "gemini-3.1-pro-preview"
+            ]
         case .openai:
             return ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o"]
         case .anthropic:
@@ -449,7 +461,12 @@ struct AppSettings: Codable {
 
         let decodedProvider = try c.decodeIfPresent(AIProviderKind.self, forKey: .aiProvider)
         aiProvider = decodedProvider ?? (appleIntelligenceCleanup ? .appleIntelligence : .off)
-        aiModelByProvider = try c.decodeIfPresent([String: String].self, forKey: .aiModelByProvider) ?? [:]
+        var decodedModels = try c.decodeIfPresent([String: String].self, forKey: .aiModelByProvider) ?? [:]
+        if let savedGoogle = decodedModels[AIProviderKind.google.rawValue]?.lowercased(),
+           savedGoogle.hasPrefix("gemini-1.") || savedGoogle.hasPrefix("gemini-2.") || savedGoogle == "gemini-pro" {
+            decodedModels[AIProviderKind.google.rawValue] = AIProviderKind.google.defaultModel
+        }
+        aiModelByProvider = decodedModels
         aiLocalBaseURL = try c.decodeIfPresent(String.self, forKey: .aiLocalBaseURL) ?? "http://localhost:11434/v1"
         aiSystemPrompt = try c.decodeIfPresent(String.self, forKey: .aiSystemPrompt) ?? AppSettings.defaultAIPrompt
         aiIncludeCustomWordsInPrompt = try c.decodeIfPresent(Bool.self, forKey: .aiIncludeCustomWordsInPrompt) ?? true
