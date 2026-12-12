@@ -5,9 +5,9 @@
   "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v1.1.2",
   "dmg_name": "WhiteDictate-1.1.2-macOS-arm64.dmg",
   "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.2/WhiteDictate-1.1.2-macOS-arm64.dmg",
-  "dmg_size": 6486651,
+  "dmg_size": 6486901,
   "zip_name": "WhiteDictate-1.1.2-macOS-arm64.zip",
   "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.2/WhiteDictate-1.1.2-macOS-arm64.zip",
-  "zip_size": 5611558,
+  "zip_size": 5611671,
   "body": "Automated macOS Apple Silicon release built via GitHub Actions."
 }
