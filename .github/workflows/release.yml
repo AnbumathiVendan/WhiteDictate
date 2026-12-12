@@ -88,6 +88,19 @@ jobs:
           (cd dist && shasum -a 256 "$ZIP_LATEST" > "${ZIP_LATEST}.sha256")
           (cd dist && shasum -a 256 "$DMG_LATEST" > "${DMG_LATEST}.sha256")
 
+      - name: Clean existing assets if re-releasing tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.ver.outputs.tag }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          if gh release view "$REL_TAG" --repo "$REPO_SLUG" >/dev/null 2>&1; then
+            ASSETS=$(gh release view "$REL_TAG" --repo "$REPO_SLUG" --json assets --jq '.assets[].name' || true)
+            for ASSET in $ASSETS; do
+              gh release delete-asset "$REL_TAG" "$ASSET" --repo "$REPO_SLUG" --yes || true
+            done
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

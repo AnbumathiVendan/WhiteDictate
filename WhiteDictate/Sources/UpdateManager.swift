@@ -142,8 +142,7 @@ final class UpdateManager: NSObject, ObservableObject {
         guard let url = URL(string: "https://api.github.com/repos/\(Self.githubOwner)/\(Self.githubRepo)/releases/tags/\(tag)") else {
             return
         }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 10
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("WhiteDictate/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
@@ -215,8 +214,7 @@ final class UpdateManager: NSObject, ObservableObject {
             throw NSError(domain: "WhiteDictate.Updater", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid GitHub release URL."])
         }
 
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 15
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("WhiteDictate/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
@@ -250,7 +248,8 @@ final class UpdateManager: NSObject, ObservableObject {
 
         let rel = try JSONDecoder().decode(GHRelease.self, from: data)
         let normalizedVer = Self.normalizeVersion(rel.tag_name)
-        guard let zipAsset = rel.assets.first(where: { $0.name.lowercased().hasSuffix(".zip") }),
+        let zipAssets = rel.assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+        guard let zipAsset = zipAssets.first(where: { $0.name.contains(normalizedVer) }) ?? zipAssets.first,
               let zipURL = URL(string: zipAsset.browser_download_url),
               let htmlURL = URL(string: rel.html_url) else {
             throw NSError(domain: "WhiteDictate.Updater", code: 2, userInfo: [
@@ -258,9 +257,10 @@ final class UpdateManager: NSObject, ObservableObject {
             ])
         }
 
-        let shaURL = rel.assets
-            .first(where: { $0.name.lowercased() == "\(zipAsset.name.lowercased()).sha256" || $0.name.lowercased().hasSuffix(".zip.sha256") })
-            .flatMap { URL(string: $0.browser_download_url) }
+        let exactShaName = "\(zipAsset.name.lowercased()).sha256"
+        let shaAsset = rel.assets.first(where: { $0.name.lowercased() == exactShaName })
+            ?? rel.assets.first(where: { $0.name.lowercased().hasSuffix(".zip.sha256") })
+        let shaURL = shaAsset.flatMap { URL(string: $0.browser_download_url) }
 
         return ReleaseUpdateInfo(
             tagName: rel.tag_name,
@@ -275,8 +275,7 @@ final class UpdateManager: NSObject, ObservableObject {
     /// Fallback when api.github.com hits the unauthenticated 60 req/hr IP rate limit (HTTP 403/429).
     private func fetchLatestReleaseFallback() async throws -> ReleaseUpdateInfo {
         let latestWebURL = URL(string: "https://github.com/\(Self.githubOwner)/\(Self.githubRepo)/releases/latest")!
-        var req = URLRequest(url: latestWebURL)
-        req.timeoutInterval = 15
+        var req = URLRequest(url: latestWebURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.setValue("WhiteDictate/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         let (_, resp) = try await URLSession.shared.data(for: req)
@@ -320,14 +319,12 @@ final class UpdateManager: NSObject, ObservableObject {
 
             let zipFile = workDir.appendingPathComponent("WhiteDictate.zip")
             var resolvedShaURL = info.sha256DownloadURL
-            var zipReq = URLRequest(url: info.zipDownloadURL)
-            zipReq.timeoutInterval = 120
+            let zipReq = URLRequest(url: info.zipDownloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
             var (tmpZip, zipResp) = try await URLSession.shared.download(for: zipReq)
             if let http = zipResp as? HTTPURLResponse, http.statusCode == 404,
                info.zipDownloadURL.lastPathComponent != "WhiteDictate-macOS-arm64.zip" {
                 let legacyZipURL = info.zipDownloadURL.deletingLastPathComponent().appendingPathComponent("WhiteDictate-macOS-arm64.zip")
-                var legacyReq = URLRequest(url: legacyZipURL)
-                legacyReq.timeoutInterval = 120
+                let legacyReq = URLRequest(url: legacyZipURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
                 (tmpZip, zipResp) = try await URLSession.shared.download(for: legacyReq)
                 resolvedShaURL = info.zipDownloadURL.deletingLastPathComponent().appendingPathComponent("WhiteDictate-macOS-arm64.zip.sha256")
             }
@@ -341,7 +338,8 @@ final class UpdateManager: NSObject, ObservableObject {
 
             // Verify SHA-256 checksum if published alongside release
             if let shaURL = resolvedShaURL {
-                let (shaData, shaResp) = try await URLSession.shared.data(from: shaURL)
+                let shaReq = URLRequest(url: shaURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
                 if let http = shaResp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                    let expected = String(data: shaData, encoding: .utf8)?
                     .split(whereSeparator: { $0.isWhitespace })
