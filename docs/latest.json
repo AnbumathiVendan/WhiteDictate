@@ -5,9 +5,9 @@
   "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v1.1.2",
   "dmg_name": "WhiteDictate-1.1.2-macOS-arm64.dmg",
   "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.2/WhiteDictate-1.1.2-macOS-arm64.dmg",
-  "dmg_size": 6472003,
+  "dmg_size": 6486651,
   "zip_name": "WhiteDictate-1.1.2-macOS-arm64.zip",
   "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.2/WhiteDictate-1.1.2-macOS-arm64.zip",
-  "zip_size": 5598279,
-  "body": "• Post-update What's New sheet showing changes right after updating\n• Direct GitHub repository link button in the title bar\n• Gemini Flash-Lite (gemini-flash-lite-latest) set as the default Gemini model\n• Curated 3-model Gemini picker with expandable list for remaining current models"
+  "zip_size": 5611558,
+  "body": "Automated macOS Apple Silicon release built via GitHub Actions."
 }
