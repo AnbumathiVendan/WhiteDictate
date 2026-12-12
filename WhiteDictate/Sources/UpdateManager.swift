@@ -259,7 +259,7 @@ final class UpdateManager: NSObject, ObservableObject {
         }
 
         let shaURL = rel.assets
-            .first(where: { $0.name.lowercased() == "\(zipAsset.name.lowercased()).sha256" || $0.name.lowercased().hasSuffix(".sha256") })
+            .first(where: { $0.name.lowercased() == "\(zipAsset.name.lowercased()).sha256" || $0.name.lowercased().hasSuffix(".zip.sha256") })
             .flatMap { URL(string: $0.browser_download_url) }
 
         return ReleaseUpdateInfo(
