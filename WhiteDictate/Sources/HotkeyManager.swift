@@ -50,7 +50,9 @@ final class HotkeyManager: ObservableObject {
     var onTransformClean: (() -> Void)?
     var onTransformPrompt: (() -> Void)?
     var onTransformCustom: (() -> Void)?
+    var onPasteLastTranscript: (() -> Void)?
     var onCapturedShortcut: ((ShortcutCaptureTarget, UInt16, UInt64) -> Void)?
+    var onRequestAccessibilityGuide: (() -> Void)?
     var isSessionBusyProvider: (() -> Bool)?
 
     private let settingsStore: SettingsStore
@@ -142,6 +144,15 @@ final class HotkeyManager: ObservableObject {
     }
 
     func promptForAccessibility() {
+        if let onRequestAccessibilityGuide {
+            onRequestAccessibilityGuide()
+        } else {
+            openSystemAccessibilitySettings()
+        }
+        refreshTrustStatus()
+    }
+
+    func openSystemAccessibilitySettings() {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         let trusted = AXIsProcessTrustedWithOptions(opts)
         if !trusted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -239,6 +250,8 @@ final class HotkeyManager: ObservableObject {
         let promptMods = CGEventFlags(rawValue: settings.transformPromptHotkeyModifiers & Self.relevantMask.rawValue)
         let customKey = settings.transformCustomHotkeyKeyCode
         let customMods = CGEventFlags(rawValue: settings.transformCustomHotkeyModifiers & Self.relevantMask.rawValue)
+        let pasteLastKey = settings.pasteLastHotkeyKeyCode
+        let pasteLastMods = CGEventFlags(rawValue: settings.pasteLastHotkeyModifiers & Self.relevantMask.rawValue)
 
         let now = Date()
         if !suppressedTriggerKeys.isEmpty {
@@ -260,6 +273,7 @@ final class HotkeyManager: ObservableObject {
         let matchesTransformClean = (keyCode == cleanKey && flags == cleanMods)
         let matchesTransformPrompt = (keyCode == promptKey && flags == promptMods)
         let matchesTransformCustom = (keyCode == customKey && flags == customMods)
+        let matchesPasteLast = (keyCode == pasteLastKey && flags == pasteLastMods)
 
         guard let currentMode = activeMode else {
             if suppressedTriggerKeys[keyCode] != nil {
@@ -299,11 +313,15 @@ final class HotkeyManager: ObservableObject {
                     }
                 }
 
-                if matchesTransformClean || matchesTransformPrompt || matchesTransformCustom {
+                if matchesTransformClean || matchesTransformPrompt || matchesTransformCustom || matchesPasteLast {
                     if isSessionBusyProvider?() == true {
                         return Unmanaged.passUnretained(event)
                     }
                     suppressedTriggerKeys[keyCode] = now
+                    if matchesPasteLast {
+                        onPasteLastTranscript?()
+                        return nil
+                    }
                     if matchesTransformClean {
                         onTransformClean?()
                         return nil

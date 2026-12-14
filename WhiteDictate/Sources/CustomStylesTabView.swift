@@ -18,10 +18,17 @@ struct CustomStylesTabView: View {
     @ObservedObject var secretsStore: AISecretsStore
     @ObservedObject var hotkeyManager: HotkeyManager
     @ObservedObject var localState: CustomStylesLocalState
+    @ObservedObject var scrollState: SettingsWindowLocalState
     let isDark: Bool
     let onOpenAITab: () -> Void
 
-    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
+    private var accentBlue: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
+    private var accentFg: Color {
+        ThemePalette.accentForeground(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
 
     private var primaryText: Color {
         isDark ? Color.white.opacity(0.95) : Color(red: 0.08, green: 0.09, blue: 0.12)
@@ -53,7 +60,10 @@ struct CustomStylesTabView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SearchScrollContainer(
+            pendingAnchor: $scrollState.pendingScrollAnchor,
+            highlightedAnchor: $scrollState.highlightedAnchor
+        ) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Custom Styles")
@@ -77,6 +87,7 @@ struct CustomStylesTabView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(accentBlue)
+                        .foregroundStyle(accentFg)
                         .controlSize(.small)
                     }
                     .padding(11)
@@ -88,6 +99,7 @@ struct CustomStylesTabView: View {
                 }
 
                 shortcutsSection
+                    .settingAnchor("custom_styles", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
                 customStylesSection
                 quickTestSection
             }
@@ -301,8 +313,14 @@ struct CustomStylesTabView: View {
                     deleteStyle(style.id)
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.red.opacity(0.85))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isDark ? Color(red: 0.96, green: 0.40, blue: 0.40) : Color(red: 0.80, green: 0.18, blue: 0.18))
+                        .frame(width: 26, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(cardFill)
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                        )
                 }
                 .buttonStyle(.plain)
                 .help("Delete style")

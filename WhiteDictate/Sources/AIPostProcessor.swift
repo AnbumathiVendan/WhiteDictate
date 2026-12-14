@@ -1,60 +1,291 @@
+import CryptoKit
 import Foundation
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
 
 struct AISecretsPayload: Codable {
-    var apiKeysByProvider: [String: String] = [:]
+    var apiKeysByProvider: [String: String]? = nil
+    var apiKeyListsByProvider: [String: [String]]? = nil
+    var activeKeyIndexByProvider: [String: Int]? = nil
+}
+
+private struct EncryptedSecretsEnvelope: Codable {
+    let version: Int
+    let combinedBase64: String
 }
 
 @MainActor
 final class AISecretsStore: ObservableObject {
     @Published private(set) var apiKeysByProvider: [String: String] = [:]
+    @Published private(set) var apiKeyListsByProvider: [String: [String]] = [:]
+    @Published private(set) var activeKeyIndexByProvider: [String: Int] = [:]
     @Published var discoveredModelsByProvider: [AIProviderKind: [String]] = [:]
+    @Published var rateLimitedUntilBySlot: [String: Date] = [:]
     @Published var lastRuntimeAIError: String?
     private let fileURL: URL
+    private let keyFileURL: URL
 
     init() {
         let dir = SettingsStore.appSupportURL
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         self.fileURL = dir.appendingPathComponent("secrets.json")
+        self.keyFileURL = dir.appendingPathComponent(".secrets.key")
         load()
     }
 
+    func apiKeys(for provider: AIProviderKind) -> [String] {
+        if let list = apiKeyListsByProvider[provider.rawValue], !list.isEmpty {
+            return list
+        }
+        if let single = apiKeysByProvider[provider.rawValue], !single.isEmpty {
+            return [single]
+        }
+        return []
+    }
+
+    func activeKeyIndex(for provider: AIProviderKind) -> Int {
+        let keys = apiKeys(for: provider)
+        guard !keys.isEmpty else { return 0 }
+        let idx = activeKeyIndexByProvider[provider.rawValue] ?? 0
+        return (0..<keys.count).contains(idx) ? idx : 0
+    }
+
     func apiKey(for provider: AIProviderKind) -> String {
-        apiKeysByProvider[provider.rawValue] ?? ""
+        let keys = apiKeys(for: provider)
+        guard !keys.isEmpty else { return "" }
+        let idx = activeKeyIndex(for: provider)
+        let candidate = keys[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+        if !candidate.isEmpty { return candidate }
+        return keys.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
     }
 
     func setAPIKey(_ key: String, for provider: AIProviderKind) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            apiKeysByProvider.removeValue(forKey: provider.rawValue)
+        var list = apiKeys(for: provider)
+        if list.isEmpty {
+            if !trimmed.isEmpty {
+                list = [trimmed]
+            }
+            activeKeyIndexByProvider[provider.rawValue] = 0
         } else {
-            apiKeysByProvider[provider.rawValue] = trimmed
+            let idx = activeKeyIndex(for: provider)
+            list[idx] = trimmed
+            list.removeAll { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if list.isEmpty {
+                activeKeyIndexByProvider.removeValue(forKey: provider.rawValue)
+            } else if idx >= list.count {
+                activeKeyIndexByProvider[provider.rawValue] = 0
+            }
         }
+        commitKeyList(list, for: provider)
+    }
+
+    func updateAPIKey(_ key: String, at index: Int, for provider: AIProviderKind) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        var list = apiKeys(for: provider)
+        guard index >= 0 else { return }
+        if index < list.count {
+            list[index] = trimmed
+        } else if !trimmed.isEmpty {
+            list.append(trimmed)
+        }
+        commitKeyList(list, for: provider)
+    }
+
+    @discardableResult
+    func addAPIKey(_ key: String = "", for provider: AIProviderKind) -> Int {
+        var list = apiKeys(for: provider)
+        list.append(key.trimmingCharacters(in: .whitespacesAndNewlines))
+        let newIdx = list.count - 1
+        if list.count == 1 {
+            activeKeyIndexByProvider[provider.rawValue] = 0
+        }
+        commitKeyList(list, for: provider)
+        return newIdx
+    }
+
+    func removeAPIKey(at index: Int, for provider: AIProviderKind) {
+        var list = apiKeys(for: provider)
+        guard list.indices.contains(index) else { return }
+        list.remove(at: index)
+        let currentActive = activeKeyIndex(for: provider)
+        if list.isEmpty {
+            activeKeyIndexByProvider.removeValue(forKey: provider.rawValue)
+        } else if currentActive >= list.count {
+            activeKeyIndexByProvider[provider.rawValue] = list.count - 1
+        } else if index < currentActive {
+            activeKeyIndexByProvider[provider.rawValue] = max(0, currentActive - 1)
+        }
+        commitKeyList(list, for: provider)
+    }
+
+    func setActiveKeyIndex(_ index: Int, for provider: AIProviderKind) {
+        let list = apiKeys(for: provider)
+        guard list.indices.contains(index) else { return }
+        activeKeyIndexByProvider[provider.rawValue] = index
+        syncSingleKeyCache(for: provider, list: list)
         save()
     }
 
     func hasAPIKey(for provider: AIProviderKind) -> Bool {
-        !apiKey(for: provider).isEmpty
+        apiKeys(for: provider).contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private func commitKeyList(_ list: [String], for provider: AIProviderKind) {
+        let cleaned = list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if cleaned.allSatisfy({ $0.isEmpty }) && cleaned.isEmpty {
+            apiKeyListsByProvider.removeValue(forKey: provider.rawValue)
+        } else {
+            apiKeyListsByProvider[provider.rawValue] = cleaned
+        }
+        syncSingleKeyCache(for: provider, list: cleaned)
+        save()
+    }
+
+    private func syncSingleKeyCache(for provider: AIProviderKind, list: [String]) {
+        let idx = activeKeyIndexByProvider[provider.rawValue] ?? 0
+        let active = (list.indices.contains(idx) ? list[idx] : list.first) ?? ""
+        if active.isEmpty {
+            apiKeysByProvider.removeValue(forKey: provider.rawValue)
+        } else {
+            apiKeysByProvider[provider.rawValue] = active
+        }
+    }
+
+    func clearAllAPIKeys() {
+        apiKeysByProvider.removeAll()
+        apiKeyListsByProvider.removeAll()
+        activeKeyIndexByProvider.removeAll()
+        discoveredModelsByProvider.removeAll()
+        rateLimitedUntilBySlot.removeAll()
+        lastRuntimeAIError = nil
+        save()
+    }
+
+    static func slotKey(provider: AIProviderKind, index: Int) -> String {
+        "\(provider.rawValue)#\(index)"
+    }
+
+    func markRateLimited(provider: AIProviderKind, index: Int, durationSeconds: TimeInterval = 300) {
+        let key = Self.slotKey(provider: provider, index: index)
+        rateLimitedUntilBySlot[key] = Date().addingTimeInterval(durationSeconds)
+    }
+
+    func cooldownRemainingSeconds(for provider: AIProviderKind, index: Int) -> Int {
+        let key = Self.slotKey(provider: provider, index: index)
+        guard let until = rateLimitedUntilBySlot[key] else { return 0 }
+        let rem = Int(ceil(until.timeIntervalSinceNow))
+        if rem <= 0 {
+            rateLimitedUntilBySlot.removeValue(forKey: key)
+            return 0
+        }
+        return rem
+    }
+
+    func bestAvailableKeyIndex(for provider: AIProviderKind) -> Int {
+        let keys = apiKeys(for: provider)
+        guard !keys.isEmpty else { return 0 }
+        let preferred = activeKeyIndex(for: provider)
+        if cooldownRemainingSeconds(for: provider, index: preferred) == 0,
+           !keys[preferred].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return preferred
+        }
+        if let openIdx = keys.indices.first(where: {
+            !keys[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            cooldownRemainingSeconds(for: provider, index: $0) == 0
+        }) {
+            return openIdx
+        }
+        return preferred
+    }
+
+    private func loadOrCreateSymmetricKey() -> SymmetricKey {
+        if let raw = try? Data(contentsOf: keyFileURL), raw.count == 32 {
+            return SymmetricKey(data: raw)
+        }
+        let generated = SymmetricKey(size: .bits256)
+        let keyData = generated.withUnsafeBytes { Data($0) }
+        try? keyData.write(to: keyFileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyFileURL.path)
+        return generated
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode(AISecretsPayload.self, from: data) else {
+        guard let data = try? Data(contentsOf: fileURL) else { return }
+
+        let decodedPayload: AISecretsPayload?
+        var shouldMigratePlaintext = false
+
+        if let envelope = try? JSONDecoder().decode(EncryptedSecretsEnvelope.self, from: data),
+           envelope.version == 1,
+           let combined = Data(base64Encoded: envelope.combinedBase64),
+           let sealedBox = try? AES.GCM.SealedBox(combined: combined),
+           let decrypted = try? AES.GCM.open(sealedBox, using: loadOrCreateSymmetricKey()),
+           let payload = try? JSONDecoder().decode(AISecretsPayload.self, from: decrypted) {
+            decodedPayload = payload
+        } else if let legacyPayload = try? JSONDecoder().decode(AISecretsPayload.self, from: data) {
+            decodedPayload = legacyPayload
+            shouldMigratePlaintext = true
+        } else {
             return
         }
-        apiKeysByProvider = decoded.apiKeysByProvider
+
+        guard let decoded = decodedPayload else { return }
+        let legacy = decoded.apiKeysByProvider ?? [:]
+        var lists = decoded.apiKeyListsByProvider ?? [:]
+        for (raw, single) in legacy {
+            let trimmed = single.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && (lists[raw]?.isEmpty ?? true) {
+                lists[raw] = [trimmed]
+            }
+        }
+        apiKeysByProvider = legacy
+        apiKeyListsByProvider = lists
+        activeKeyIndexByProvider = decoded.activeKeyIndexByProvider ?? [:]
+        if shouldMigratePlaintext {
+            save()
+        }
     }
 
     private func save() {
-        let payload = AISecretsPayload(apiKeysByProvider: apiKeysByProvider)
+        let payload = AISecretsPayload(
+            apiKeysByProvider: apiKeysByProvider,
+            apiKeyListsByProvider: apiKeyListsByProvider,
+            activeKeyIndexByProvider: activeKeyIndexByProvider
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(payload) else { return }
-        try? data.write(to: fileURL, options: .atomic)
-        // Keep API keys readable only by the current macOS user.
+        guard let plaintext = try? encoder.encode(payload) else { return }
+
+        if let sealed = try? AES.GCM.seal(plaintext, using: loadOrCreateSymmetricKey()),
+           let combined = sealed.combined {
+            let envelope = EncryptedSecretsEnvelope(version: 1, combinedBase64: combined.base64EncodedString())
+            if let wrappedData = try? encoder.encode(envelope) {
+                try? wrappedData.write(to: fileURL, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+                return
+            }
+        }
+        try? plaintext.write(to: fileURL, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+}
+
+struct AIFallbackCandidate: Identifiable {
+    let provider: AIProviderKind
+    let model: String
+    let apiKey: String
+    let keyIndex: Int?
+
+    var id: String { "\(provider.rawValue)#\(keyIndex ?? -1)" }
+
+    var displayLabel: String {
+        if let idx = keyIndex {
+            return "\(provider.shortName) (Key #\(idx + 1))"
+        }
+        return provider == .appleIntelligence ? "Apple Intelligence (On-Device)" : provider.displayName
     }
 }
 
@@ -165,15 +396,16 @@ enum AIPostProcessor {
             req.timeoutInterval = 10
             req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             return await runValidationRequest(req, provider: .google)
-        case .openai:
+        case .openai, .groq, .openRouter, .mistral, .deepSeek:
             guard !key.isEmpty else { return APIValidationOutcome(state: .idle, models: []) }
-            guard let url = URL(string: "https://api.openai.com/v1/models") else {
-                return APIValidationOutcome(state: .invalid("Invalid OpenAI endpoint."), models: [])
+            guard let base = provider.openAICompatibleBaseURL,
+                  let url = URL(string: "\(base)/models") else {
+                return APIValidationOutcome(state: .invalid("Invalid \(provider.shortName) endpoint."), models: [])
             }
             var req = URLRequest(url: url)
             req.timeoutInterval = 10
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            return await runValidationRequest(req, provider: .openai)
+            return await runValidationRequest(req, provider: provider)
         case .anthropic:
             guard !key.isEmpty else { return APIValidationOutcome(state: .idle, models: []) }
             guard let url = URL(string: "https://api.anthropic.com/v1/models") else {
@@ -235,17 +467,88 @@ enum AIPostProcessor {
                 entry.name.hasPrefix("models/") ? String(entry.name.dropFirst(7)) : entry.name
             }
             return orderGoogleModels(rawIDs.filter { isRelevantGoogleTextModel($0) })
-        case .openai, .anthropic, .local:
+        case .openai, .anthropic, .groq, .openRouter, .mistral, .deepSeek, .local:
             struct ListResp: Decodable {
                 struct Entry: Decodable { let id: String }
                 let data: [Entry]?
             }
             guard let decoded = try? JSONDecoder().decode(ListResp.self, from: data),
                   let entries = decoded.data else { return [] }
-            return entries.map(\.id)
+            let rawIDs = entries.map(\.id)
+            return orderAndFilterModels(rawIDs, provider: provider)
         case .off, .appleIntelligence:
             return []
         }
+    }
+
+    @MainActor
+    static func fallbackCandidates(
+        fromPrimary provider: AIProviderKind,
+        primaryKeyIndex: Int?,
+        settings: AppSettings,
+        secrets: AISecretsStore
+    ) -> [AIFallbackCandidate] {
+        var candidates: [AIFallbackCandidate] = []
+        if provider.requiresAPIKey {
+            let sameProviderKeys = secrets.apiKeys(for: provider)
+            let readyIndices = sameProviderKeys.indices.filter {
+                $0 != primaryKeyIndex &&
+                !sameProviderKeys[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                secrets.cooldownRemainingSeconds(for: provider, index: $0) == 0
+            }
+            let cooledIndices = sameProviderKeys.indices.filter {
+                $0 != primaryKeyIndex &&
+                !sameProviderKeys[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                secrets.cooldownRemainingSeconds(for: provider, index: $0) > 0
+            }
+            for idx in (readyIndices + cooledIndices) {
+                candidates.append(
+                    AIFallbackCandidate(
+                        provider: provider,
+                        model: settings.selectedModel(for: provider),
+                        apiKey: sameProviderKeys[idx].trimmingCharacters(in: .whitespacesAndNewlines),
+                        keyIndex: idx
+                    )
+                )
+            }
+        }
+
+        for other in AIProviderKind.allCases where other != provider && other.requiresAPIKey {
+            let keys = secrets.apiKeys(for: other)
+            guard !keys.isEmpty else { continue }
+            let preferredIdx = secrets.bestAvailableKeyIndex(for: other)
+            let orderedIndices = ([preferredIdx] + keys.indices.filter { $0 != preferredIdx })
+                .sorted { lhs, rhs in
+                    let lc = secrets.cooldownRemainingSeconds(for: other, index: lhs) == 0
+                    let rc = secrets.cooldownRemainingSeconds(for: other, index: rhs) == 0
+                    return lc && !rc
+                }
+            for idx in orderedIndices {
+                let clean = keys[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    candidates.append(
+                        AIFallbackCandidate(
+                            provider: other,
+                            model: settings.selectedModel(for: other),
+                            apiKey: clean,
+                            keyIndex: idx
+                        )
+                    )
+                }
+            }
+        }
+
+        if provider != .appleIntelligence && TextCleanup.isAppleIntelligenceAvailable {
+            candidates.append(
+                AIFallbackCandidate(
+                    provider: .appleIntelligence,
+                    model: AIProviderKind.appleIntelligence.defaultModel,
+                    apiKey: "",
+                    keyIndex: nil
+                )
+            )
+        }
+        return candidates
     }
 
     @MainActor
@@ -255,7 +558,7 @@ enum AIPostProcessor {
             return false
         case .appleIntelligence:
             return TextCleanup.isAppleIntelligenceAvailable
-        case .google, .openai, .anthropic:
+        case .google, .openai, .anthropic, .groq, .openRouter, .mistral, .deepSeek:
             return secrets.hasAPIKey(for: settings.aiProvider)
         case .local:
             return !settings.aiLocalBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -267,25 +570,85 @@ enum AIPostProcessor {
         _ text: String,
         settings: AppSettings,
         apiKey: String,
-        appContextHint: String? = nil
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil,
+        appContextHint: String? = nil,
+        precedingContext: String? = nil
     ) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        guard settings.aiProvider != .off else { return trimmed }
+        let activeProvider = providerOverride ?? settings.aiProvider
+        guard activeProvider != .off else { return trimmed }
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
 
-        let systemPrompt = buildSystemPrompt(
+        var systemPrompt = buildSystemPrompt(
             basePrompt: settings.aiSystemPrompt,
             customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : [],
             appContextHint: settings.appAwareAIFormatting ? appContextHint : nil
         )
+        if let ctx = precedingContext?.trimmingCharacters(in: .whitespacesAndNewlines), !ctx.isEmpty {
+            systemPrompt += """
+
+
+            Preceding Paragraph Context (READ-ONLY):
+            The cursor currently sits immediately after the following text:
+            "\(ctx)"
+            Use this only to match capitalization, continuation punctuation, tense, and names—never repeat or rewrite the preceding text in your output.
+            """
+        }
+        if let targetLang = translationTargetName(for: settings.translationTargetLanguageCode) {
+            systemPrompt += """
+
+
+            Voice Translation Mode:
+            Translate the final cleaned text accurately into \(targetLang) while keeping the speaker's meaning, tone, names, and formatting intact. Return only the translated text.
+            """
+        }
         return try await generate(
             systemPrompt: systemPrompt,
             userPrompt: trimmed,
-            provider: settings.aiProvider,
-            model: settings.selectedModel(for: settings.aiProvider),
+            provider: activeProvider,
+            model: activeModel,
             apiKey: apiKey,
             localBaseURL: settings.aiLocalBaseURL,
             temperature: 0.2
+        )
+    }
+
+    static func translationTargetName(for code: String) -> String? {
+        guard code != "same", !code.isEmpty else { return nil }
+        return DictationLanguageOption.translationTargets.first(where: { $0.code == code })?.name
+    }
+
+    static func translateOnly(
+        _ text: String,
+        targetLanguageCode: String,
+        settings: AppSettings,
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
+    ) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let targetName = translationTargetName(for: targetLanguageCode) else {
+            return trimmed
+        }
+        let activeProvider = providerOverride ?? settings.aiProvider
+        guard activeProvider != .off else { return trimmed }
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+
+        let systemPrompt = """
+        Translate the user's dictated text accurately into \(targetName).
+        Preserve names, numbers, tone, and formatting. Never answer questions or add explanations—return only the translated text.
+        """
+        return try await generate(
+            systemPrompt: systemPrompt,
+            userPrompt: trimmed,
+            provider: activeProvider,
+            model: activeModel,
+            apiKey: apiKey,
+            localBaseURL: settings.aiLocalBaseURL,
+            temperature: 0.15
         )
     }
 
@@ -293,11 +656,15 @@ enum AIPostProcessor {
         _ text: String,
         mode: AITextTransformMode,
         settings: AppSettings,
-        apiKey: String
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
     ) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        guard settings.aiProvider != .off else { return trimmed }
+        let activeProvider = providerOverride ?? settings.aiProvider
+        guard activeProvider != .off else { return trimmed }
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
 
         let baseInstruction: String = {
             switch mode {
@@ -337,8 +704,8 @@ enum AIPostProcessor {
         return try await generate(
             systemPrompt: systemPrompt,
             userPrompt: trimmed,
-            provider: settings.aiProvider,
-            model: settings.selectedModel(for: settings.aiProvider),
+            provider: activeProvider,
+            model: activeModel,
             apiKey: apiKey,
             localBaseURL: settings.aiLocalBaseURL,
             temperature: 0.25
@@ -366,8 +733,11 @@ enum AIPostProcessor {
         recordedAt: Date,
         durationSeconds: Int,
         settings: AppSettings,
-        apiKey: String
-    ) async -> (title: String, markdown: String, aiError: String?) {
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil,
+        throwOnError: Bool = false
+    ) async throws -> (title: String, markdown: String, aiError: String?) {
         let cleanTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let dateFormatter = DateFormatter()
         dateFormatter.dateStyle = .medium
@@ -375,7 +745,9 @@ enum AIPostProcessor {
         let timestampLabel = dateFormatter.string(from: recordedAt)
         var capturedError: String?
 
-        if settings.notetakerUseAIFormatting, settings.aiProvider != .off, !cleanTranscript.isEmpty {
+        let activeProvider = providerOverride ?? settings.aiProvider
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+        if settings.notetakerUseAIFormatting, activeProvider != .off, !cleanTranscript.isEmpty {
             let noteInstructions = buildSystemPrompt(
                 basePrompt: """
                 Turn this voice note transcript into a clean, well-structured Markdown note.
@@ -387,19 +759,22 @@ enum AIPostProcessor {
                 let aiMarkdown = try await generate(
                     systemPrompt: noteInstructions,
                     userPrompt: cleanTranscript,
-                    provider: settings.aiProvider,
-                    model: settings.selectedModel(for: settings.aiProvider),
+                    provider: activeProvider,
+                    model: activeModel,
                     apiKey: apiKey,
                     localBaseURL: settings.aiLocalBaseURL,
                     temperature: 0.25
                 )
                 if !aiMarkdown.isEmpty {
                     let parsedTitle = extractMarkdownTitle(from: aiMarkdown) ?? "Voice Note \(timestampLabel)"
-                    let metadataLine = "_Recorded \(timestampLabel) • \(formatDuration(durationSeconds)) • \(settings.aiProvider.shortName)_"
+                    let metadataLine = "_Recorded \(timestampLabel) • \(formatDuration(durationSeconds)) • \(activeProvider.shortName)_"
                     let withMeta = insertMetadataAfterTitle(aiMarkdown, metadataLine: metadataLine)
                     return (parsedTitle, withMeta, nil)
                 }
             } catch {
+                if throwOnError {
+                    throw error
+                }
                 capturedError = error.localizedDescription
                 print("[WhiteDictate] Notetaker AI formatting fallback: \(error.localizedDescription)")
             }
@@ -419,7 +794,7 @@ enum AIPostProcessor {
     }
 
     static func fetchLocalModels(baseURL: String, apiKey: String) async throws -> [String] {
-        let root = normalizedOpenAIRoot(baseURL)
+        let root = try validatedLocalOpenAIRoot(baseURL)
         guard let url = URL(string: "\(root)/models") else {
             throw AIPostProcessorError.invalidEndpoint("Invalid local server URL.")
         }
@@ -464,29 +839,31 @@ enum AIPostProcessor {
         localBaseURL: String,
         temperature: Double
     ) async throws -> String {
+        let raw: String
         switch provider {
         case .off:
-            return userPrompt
+            raw = userPrompt
         case .appleIntelligence:
-            return try await runAppleIntelligence(systemPrompt: systemPrompt, userPrompt: userPrompt)
+            raw = try await runAppleIntelligence(systemPrompt: systemPrompt, userPrompt: userPrompt)
         case .google:
-            return try await runGemini(systemPrompt: systemPrompt, userPrompt: userPrompt, model: model, apiKey: apiKey, temperature: temperature)
-        case .openai:
-            return try await runOpenAICompatible(
-                endpointURL: "https://api.openai.com/v1/chat/completions",
+            raw = try await runGemini(systemPrompt: systemPrompt, userPrompt: userPrompt, model: model, apiKey: apiKey, temperature: temperature)
+        case .openai, .groq, .openRouter, .mistral, .deepSeek:
+            let base = provider.openAICompatibleBaseURL ?? "https://api.openai.com/v1"
+            raw = try await runOpenAICompatible(
+                endpointURL: "\(base)/chat/completions",
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt,
                 model: model,
                 apiKey: apiKey,
                 requireKey: true,
-                provider: .openai,
+                provider: provider,
                 temperature: temperature
             )
         case .anthropic:
-            return try await runAnthropic(systemPrompt: systemPrompt, userPrompt: userPrompt, model: model, apiKey: apiKey, temperature: temperature)
+            raw = try await runAnthropic(systemPrompt: systemPrompt, userPrompt: userPrompt, model: model, apiKey: apiKey, temperature: temperature)
         case .local:
-            let root = normalizedOpenAIRoot(localBaseURL)
-            return try await runOpenAICompatible(
+            let root = try validatedLocalOpenAIRoot(localBaseURL)
+            raw = try await runOpenAICompatible(
                 endpointURL: "\(root)/chat/completions",
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt,
@@ -497,6 +874,16 @@ enum AIPostProcessor {
                 temperature: temperature
             )
         }
+        return stripReasoningTags(raw)
+    }
+
+    private static func stripReasoningTags(_ text: String) -> String {
+        var result = text
+        while let openRange = result.range(of: "<think>"),
+              let closeRange = result.range(of: "</think>", range: openRange.upperBound..<result.endIndex) {
+            result.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func runAppleIntelligence(systemPrompt: String, userPrompt: String) async throws -> String {
@@ -552,6 +939,61 @@ enum AIPostProcessor {
             }
             throw AIPostProcessorError.httpError(404, "Model '\(safeModel)' was not found on your Gemini API key.")
         }
+    }
+
+    static func isRelevantChatModel(_ modelID: String, provider: AIProviderKind) -> Bool {
+        let id = modelID.lowercased()
+        switch provider {
+        case .off, .appleIntelligence:
+            return false
+        case .google:
+            return isRelevantGoogleTextModel(modelID)
+        case .groq:
+            let excluded = [
+                "whisper", "tts", "orpheus", "playai", "guard", "safeguard",
+                "compound", "allam", "embed", "moderation", "audio", "speech",
+                "transcribe", "vision"
+            ]
+            return !excluded.contains(where: { id.contains($0) })
+        case .openai:
+            let excluded = [
+                "whisper", "tts", "dall-e", "gpt-image", "chatgpt-image",
+                "embed", "moderation", "sora", "realtime", "audio",
+                "transcribe", "search", "babbage", "davinci", "instruct",
+                "codex-mini"
+            ]
+            if excluded.contains(where: { id.contains($0) }) { return false }
+            return id.hasPrefix("gpt-") || id.hasPrefix("o1") || id.hasPrefix("o3") || id.hasPrefix("o4") || id == "chatgpt-4o-latest"
+        case .anthropic:
+            return id.hasPrefix("claude-") && !id.contains("instant")
+        case .openRouter:
+            let excluded = [
+                "dall-e", "flux", "midjourney", "stable-diffusion", "whisper",
+                "tts", "embed", "sora", "imagen", "veo", "lyria", "moderat",
+                "speech", "transcribe", "audio"
+            ]
+            return !excluded.contains(where: { id.contains($0) })
+        case .mistral:
+            let excluded = ["embed", "ocr", "moderation", "voxtral", "transcribe", "audio"]
+            return !excluded.contains(where: { id.contains($0) })
+        case .deepSeek:
+            return id.contains("deepseek") && !id.contains("embed")
+        case .local:
+            return !id.contains("embed")
+        }
+    }
+
+    static func orderAndFilterModels(_ rawIDs: [String], provider: AIProviderKind) -> [String] {
+        let filtered = rawIDs.filter { isRelevantChatModel($0, provider: provider) }
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for preset in provider.presetModels where filtered.contains(preset) && seen.insert(preset).inserted {
+            ordered.append(preset)
+        }
+        for id in filtered where seen.insert(id).inserted {
+            ordered.append(id)
+        }
+        return ordered
     }
 
     static func isRelevantGoogleTextModel(_ modelID: String) -> Bool {
@@ -803,6 +1245,20 @@ enum AIPostProcessor {
             parts.append(hint)
         }
         return parts.joined(separator: "\n\n")
+    }
+
+    private static func validatedLocalOpenAIRoot(_ raw: String) throws -> String {
+        let root = normalizedOpenAIRoot(raw)
+        guard let url = URL(string: root),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased() else {
+            throw AIPostProcessorError.invalidEndpoint("Invalid endpoint URL.")
+        }
+        let isLoopback = (host == "localhost" || host == "127.0.0.1" || host == "::1")
+        if scheme == "https" || (scheme == "http" && isLoopback) {
+            return root
+        }
+        throw AIPostProcessorError.invalidEndpoint("Remote AI endpoints must use HTTPS. Plain HTTP is allowed only for localhost.")
     }
 
     private static func normalizedOpenAIRoot(_ raw: String) -> String {

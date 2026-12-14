@@ -56,6 +56,7 @@ echo "[2/3] Compiling Swift sources ($TARGET_TRIPLE)..."
     -Xlinker -framework -Xlinker AudioToolbox \
     -Xlinker -framework -Xlinker Carbon \
     -Xlinker -framework -Xlinker ServiceManagement \
+    -Xlinker -framework -Xlinker Speech \
     -Xlinker -weak_framework -Xlinker FoundationModels \
     -o "$APP_BUNDLE/Contents/MacOS/WhiteDictate"
 

@@ -12,6 +12,8 @@ final class WelcomeLocalState: ObservableObject {
     @Published var aiKeyInput: String = ""
     @Published var aiValidation: APIKeyValidationState = .idle
     @Published var notetakerFolderNotice: String?
+    @Published var showPrivacySheet: Bool = false
+    @Published var shortcutTestText: String = ""
     var aiValidationTask: Task<Void, Never>?
 }
 
@@ -80,7 +82,7 @@ struct WelcomeExperienceView: View {
 
     let onFinish: () -> Void
 
-    private let lastStepIndex = 4
+    private let lastStepIndex = 5
 
     private var isDark: Bool {
         ThemePalette.resolveIsDark(theme: settingsStore.settings.theme, systemColorScheme: systemColorScheme)
@@ -110,6 +112,10 @@ struct WelcomeExperienceView: View {
         isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
     }
 
+    private var isStep0Complete: Bool {
+        settingsStore.settings.hasAcceptedPrivacyPolicy
+    }
+
     private var isStep1Complete: Bool {
         modelManager.activeModelDisplayName != "No model installed"
     }
@@ -124,10 +130,11 @@ struct WelcomeExperienceView: View {
 
     private var canAdvanceCurrentStep: Bool {
         switch localState.step {
-        case 0: return isStep1Complete
-        case 1: return isStep2Complete
-        case 2: return hotkeyManager.captureTarget != .aiDictation
-        case 3: return hotkeyManager.captureTarget != .notetaker
+        case 0: return isStep0Complete
+        case 1: return isStep1Complete
+        case 2: return isStep2Complete
+        case 3: return hotkeyManager.captureTarget != .aiDictation
+        case 4: return hotkeyManager.captureTarget != .notetaker
         default: return isStep5Complete
         }
     }
@@ -209,15 +216,18 @@ struct WelcomeExperienceView: View {
                         Group {
                             switch localState.step {
                             case 0:
-                                step1ModelView(spacious: spacious)
+                                step0PrivacyConsentView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             case 1:
-                                step2ShortcutView(spacious: spacious)
+                                step1ModelView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             case 2:
-                                step3AIOptionalView(spacious: spacious, availableWidth: geo.size.width - (hPad * 2))
+                                step2ShortcutView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             case 3:
+                                step3AIOptionalView(spacious: spacious, availableWidth: geo.size.width - (hPad * 2))
+                                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                            case 4:
                                 step4NotetakerOptionalView(spacious: spacious, availableWidth: geo.size.width - (hPad * 2))
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             default:
@@ -286,6 +296,14 @@ struct WelcomeExperienceView: View {
             hotkeyManager.captureTarget = nil
             settingsStore.clearShortcutConflict()
         }
+        .sheet(isPresented: $localState.showPrivacySheet) {
+            PrivacyPolicySheetView(
+                isDark: isDark,
+                acceptedAt: settingsStore.settings.privacyAcceptedAt
+            ) {
+                localState.showPrivacySheet = false
+            }
+        }
     }
 
     private func headerSection(spacious: Bool, windowHeight: CGFloat) -> some View {
@@ -302,7 +320,7 @@ struct WelcomeExperienceView: View {
                 Text("Welcome to WhiteDictate")
                     .font(.system(size: titleSize, weight: .bold))
                     .foregroundStyle(primaryText)
-                Text("Fast, private live speech-to-text powered by Parakeet.")
+                Text("Fast, private live speech-to-text powered by a local model.")
                     .font(.system(size: subSize))
                     .foregroundStyle(secondaryText)
             }
@@ -313,11 +331,12 @@ struct WelcomeExperienceView: View {
 
     private func stepIndicator(spacious: Bool) -> some View {
         let items: [(title: String, icon: String, done: Bool)] = [
-            ("Model", "cpu", localState.step > 0 && isStep1Complete),
-            ("Shortcut", "command", localState.step > 1 && isStep2Complete),
-            ("AI", "sparkles", localState.step > 2),
-            ("Notetaker", "note.text", localState.step > 3),
-            ("Permissions", "checkmark.shield", isStep5Complete && localState.step == 4),
+            ("Privacy", "lock.shield", localState.step > 0 && isStep0Complete),
+            ("Model", "cpu", localState.step > 1 && isStep1Complete),
+            ("Shortcut", "command", localState.step > 2 && isStep2Complete),
+            ("AI", "sparkles", localState.step > 3),
+            ("Notetaker", "note.text", localState.step > 4),
+            ("Permissions", "checkmark.shield", isStep5Complete && localState.step == 5),
         ]
 
         return HStack(spacing: 5) {
@@ -371,11 +390,106 @@ struct WelcomeExperienceView: View {
         }
     }
 
+    // MARK: - Step 0: Privacy & Consent
+
+    private func step0PrivacyConsentView(spacious: Bool) -> some View {
+        let accepted = settingsStore.settings.hasAcceptedPrivacyPolicy
+        let items: [FeatureCardItem] = [
+            FeatureCardItem(
+                id: "privacy_local",
+                icon: "lock.shield.fill",
+                shape: .circle,
+                title: "On-Device by Default",
+                description: "Audio stays on your Mac with local models. History, recordings, and notes are saved locally with no analytics or accounts.",
+                example: nil
+            ),
+            FeatureCardItem(
+                id: "privacy_cloud",
+                icon: "network",
+                shape: .hexagon,
+                title: "Opt-In Cloud AI & Speech",
+                description: "Text (plus optional cursor context) is sent over HTTPS only if you enable a Cloud AI key or select Apple Built-in Speech.",
+                example: nil
+            ),
+            FeatureCardItem(
+                id: "privacy_keys",
+                icon: "key.fill",
+                shape: .diamond,
+                title: "Keys & Password Safety",
+                description: "API keys are AES-GCM encrypted locally in secrets.json (0600). Password fields (AXSecureTextField) are always ignored.",
+                example: nil
+            ),
+            FeatureCardItem(
+                id: "privacy_risks",
+                icon: "exclamationmark.triangle.fill",
+                shape: .capsule,
+                title: "Risks & MIT License Terms",
+                description: "Speech/AI output can make mistakes—always verify critical text. Avoid dictating secrets into Cloud AI. Provided AS-IS.",
+                example: nil
+            ),
+        ]
+
+        return VStack(alignment: .leading, spacing: spacious ? 14 : 11) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Privacy, Security & Terms")
+                        .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text("Please review how WhiteDictate protects your data and handles optional cloud features before getting started.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer(minLength: 10)
+                Button("Full Privacy Policy…") {
+                    localState.showPrivacySheet = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            MonochromeFeatureGrid(items: items, isDark: isDark, columnsCount: 2)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    let next = !accepted
+                    settingsStore.settings.hasAcceptedPrivacyPolicy = next
+                    settingsStore.settings.privacyAcceptedAt = next ? Date() : nil
+                }
+            } label: {
+                HStack(spacing: 11) {
+                    Image(systemName: accepted ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(accepted ? primaryText : secondaryText)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("I understand how WhiteDictate handles audio, transcripts, and optional AI keys, and accept the Privacy Notice & MIT Terms.")
+                            .font(.system(size: spacious ? 13 : 12, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                            .multilineTextAlignment(.leading)
+                        Text("Required to continue. You can review or delete local data anytime in General → Privacy, Security & Legal.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(spacious ? 14 : 11)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(accepted ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(accepted ? primaryText.opacity(0.55) : cardBorder, lineWidth: accepted ? 1.4 : 1)
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     // MARK: - Step 1: Model
 
     private func step1ModelView(spacious: Bool) -> some View {
-        let featuredIDs = ["parakeet-unified-en-0.6b", "nemotron-labs-unified-asr-0.6b", "moonshine-streaming-small"]
-        let models = DictationModelInfo.catalog.filter { featuredIDs.contains($0.id) }
+        let models = DictationModelInfo.catalog
 
         return VStack(alignment: .leading, spacing: spacious ? 14 : 10) {
             HStack {
@@ -393,100 +507,207 @@ struct WelcomeExperienceView: View {
                 .controlSize(spacious ? .regular : .small)
             }
 
-            VStack(spacing: spacious ? 12 : 9) {
-                ForEach(models) { model in
-                    let installed = modelManager.isInstalled(model)
-                    let active = modelManager.isActive(model)
-                    let dl = modelManager.activeDownloads[model.id]
+            VStack(spacing: spacious ? 10 : 8) {
+                if let primaryModel = models.first {
+                    step1CatalogModelRow(primaryModel, spacious: spacious)
+                }
 
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 7) {
-                                Text(model.name)
-                                    .font(.system(size: spacious ? 14.5 : 13.5, weight: .semibold))
-                                    .foregroundStyle(primaryText)
-                                if model.isRecommended {
-                                    pill("Recommended", fill: isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), text: primaryText)
-                                }
-                                if active {
-                                    pill("Active", fill: monoAccentFill, text: monoAccentForeground)
-                                } else if installed {
-                                    pill("Installed", fill: cardFill, text: secondaryText)
-                                }
-                            }
-
-                            HStack(spacing: 18) {
-                                miniPercentBar(label: "Speed", percent: model.speedPercent)
-                                miniPercentBar(label: "Accuracy", percent: model.accuracyPercent)
-                                HStack(spacing: 5) {
-                                    Text("Size")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(secondaryText)
-                                    Text(model.formattedSize)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(primaryText)
-                                }
+                // Built-in macOS Speech as 2nd option right below Parakeet (no download required)
+                let appleActive = modelManager.isAppleSpeechActive
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 7) {
+                            Text("Apple Built-in Speech (macOS)")
+                                .font(.system(size: spacious ? 14 : 13, weight: .semibold))
+                                .foregroundStyle(primaryText)
+                            pill("No Download", fill: cardFill, text: secondaryText)
+                            pill("Multilingual", fill: cardFill, text: secondaryText)
+                            if appleActive {
+                                pill("Active", fill: monoAccentFill, text: monoAccentForeground)
                             }
                         }
-
-                        Spacer()
-
-                        if let dl {
-                            HStack(spacing: 8) {
-                                ProgressView(value: dl.fractionCompleted)
-                                    .frame(width: 96)
-                                    .tint(primaryText)
-                                Button("Cancel") {
-                                    modelManager.cancelDownload(id: model.id)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        } else if installed {
-                            if !active {
-                                Button("Use") {
-                                    modelManager.activateModel(model)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(monoAccentFill)
-                                .foregroundStyle(monoAccentForeground)
-                                .controlSize(spacious ? .regular : .small)
-                            } else {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(primaryText)
-                                    .font(.system(size: 19))
-                            }
-                        } else {
-                            Button {
-                                modelManager.downloadModel(model)
-                            } label: {
-                                Label("Install", systemImage: "arrow.down.circle.fill")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(monoAccentFill)
-                            .foregroundStyle(monoAccentForeground)
-                            .controlSize(spacious ? .regular : .small)
-                        }
+                        Text("Uses macOS built-in speech recognizer. Zero disk space used.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(secondaryText)
                     }
-                    .padding(spacious ? 16 : 12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(active ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(active ? primaryText.opacity(0.55) : cardBorder, lineWidth: active ? 1.4 : 1)
-                            )
-                    )
+
+                    Spacer()
+
+                    if appleActive {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(primaryText)
+                            .font(.system(size: 19))
+                    } else {
+                        Button("Use Built-in") {
+                            modelManager.activateAppleSpeech()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(spacious ? .regular : .small)
+                    }
+                }
+                .padding(spacious ? 14 : 11)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(appleActive ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(appleActive ? primaryText.opacity(0.55) : cardBorder, lineWidth: appleActive ? 1.4 : 1)
+                        )
+                )
+
+                ForEach(Array(models.dropFirst())) { model in
+                    step1CatalogModelRow(model, spacious: spacious)
                 }
             }
 
+            if modelManager.isActiveModelMultilingual {
+                HStack(spacing: 12) {
+                    MonochromeBadgeShape(shape: .circle, icon: "globe", isDark: isDark, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Dictation Language")
+                            .font(.system(size: spacious ? 13.5 : 12.5, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                        Text("Choose Auto-Detect or pin a spoken language for this multilingual model.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    Picker("", selection: $settingsStore.settings.dictationLanguageCode) {
+                        ForEach(DictationLanguageOption.presets) { lang in
+                            Text(lang.name).tag(lang.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+                .padding(spacious ? 14 : 11)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                )
+            }
+
             if !isStep1Complete {
-                Text("Install or choose a GGUF model to continue.")
+                Text("Install a model, choose Apple Built-in Speech, or browse a .gguf file to continue.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
             }
+
+            HStack(spacing: 12) {
+                MonochromeBadgeShape(shape: .diamond, icon: "paintbrush.fill", isDark: isDark, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Appearance Theme")
+                        .font(.system(size: spacious ? 13.5 : 12.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text("Pick System, Light, or Dark mode—you can toggle Light/Dark anytime from the titlebar.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer()
+                Picker("", selection: $settingsStore.settings.theme) {
+                    ForEach(AppTheme.allCases) { theme in
+                        Text(theme.displayName).tag(theme)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 200)
+            }
+            .padding(spacious ? 14 : 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(cardFill)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            )
         }
+    }
+
+    @ViewBuilder
+    private func step1CatalogModelRow(_ model: DictationModelInfo, spacious: Bool) -> some View {
+        let installed = modelManager.isInstalled(model)
+        let active = modelManager.isActive(model)
+        let dl = modelManager.activeDownloads[model.id]
+
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 7) {
+                    Text(model.name)
+                        .font(.system(size: spacious ? 14 : 13, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    if model.isRecommended {
+                        pill("Recommended", fill: isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), text: primaryText)
+                    }
+                    pill(model.languageSummary, fill: cardFill, text: secondaryText)
+                    if active {
+                        pill("Active", fill: monoAccentFill, text: monoAccentForeground)
+                    } else if installed {
+                        pill("Installed", fill: cardFill, text: secondaryText)
+                    }
+                }
+
+                HStack(spacing: 18) {
+                    miniPercentBar(label: "Speed", percent: model.speedPercent)
+                    miniPercentBar(label: "Accuracy", percent: model.accuracyPercent)
+                    HStack(spacing: 5) {
+                        Text("Size")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                        Text(model.formattedSize)
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(primaryText)
+                    }
+                }
+            }
+
+            Spacer()
+
+            if let dl {
+                HStack(spacing: 8) {
+                    ProgressView(value: dl.fractionCompleted)
+                        .frame(width: 96)
+                        .tint(primaryText)
+                    Button("Cancel") {
+                        modelManager.cancelDownload(id: model.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            } else if installed {
+                if !active {
+                    Button("Use") {
+                        modelManager.activateModel(model)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(monoAccentFill)
+                    .foregroundStyle(monoAccentForeground)
+                    .controlSize(spacious ? .regular : .small)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(primaryText)
+                        .font(.system(size: 19))
+                }
+            } else {
+                Button {
+                    modelManager.downloadModel(model)
+                } label: {
+                    Label("Install", systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(monoAccentFill)
+                .foregroundStyle(monoAccentForeground)
+                .controlSize(spacious ? .regular : .small)
+            }
+        }
+        .padding(spacious ? 14 : 11)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(active ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(active ? primaryText.opacity(0.55) : cardBorder, lineWidth: active ? 1.4 : 1)
+                )
+        )
     }
 
     // MARK: - Step 2: Normal Dictation Shortcut
@@ -602,7 +823,6 @@ struct WelcomeExperienceView: View {
 
     private func step3AIOptionalView(spacious: Bool, availableWidth: CGFloat) -> some View {
         let selected = settingsStore.settings.aiProvider
-        let columnsCount = availableWidth >= 780 ? 3 : 2
 
         return VStack(alignment: .leading, spacing: spacious ? 14 : 11) {
             HStack(alignment: .top) {
@@ -619,18 +839,12 @@ struct WelcomeExperienceView: View {
                     settingsStore.settings.aiProvider = .off
                     settingsStore.settings.appleIntelligenceCleanup = false
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                        localState.step = 3
+                        localState.step = 4
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
-
-            MonochromeFeatureGrid(
-                items: FeatureCardItem.aiCapabilities,
-                isDark: isDark,
-                columnsCount: columnsCount
-            )
 
             ShortcutCaptureRow(
                 settingsStore: settingsStore,
@@ -765,13 +979,18 @@ struct WelcomeExperienceView: View {
                     }
                 }
             }
+
+            MonochromeFeatureGrid(
+                items: FeatureCardItem.aiCapabilities,
+                isDark: isDark,
+                columnsCount: 2
+            )
         }
     }
 
     // MARK: - Step 4: Notetaker (Optional)
 
     private func step4NotetakerOptionalView(spacious: Bool, availableWidth: CGFloat) -> some View {
-        let columnsCount = availableWidth >= 780 ? 3 : 2
         let validation = notesFolderValidation
 
         return VStack(alignment: .leading, spacing: spacious ? 14 : 11) {
@@ -788,18 +1007,12 @@ struct WelcomeExperienceView: View {
                 Button("Skip for now") {
                     localState.notetakerFolderNotice = nil
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                        localState.step = 4
+                        localState.step = 5
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
-
-            MonochromeFeatureGrid(
-                items: FeatureCardItem.notetakerCapabilities,
-                isDark: isDark,
-                columnsCount: columnsCount
-            )
 
             VStack(alignment: .leading, spacing: 12) {
                 ShortcutCaptureRow(
@@ -841,14 +1054,12 @@ struct WelcomeExperienceView: View {
             )
 
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isDark ? Color.white : Color(white: 0.10))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: validation.valid ? "folder.fill" : "folder.badge.questionmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(isDark ? Color.black : Color.white)
-                }
+                MonochromeBadgeShape(
+                    shape: .hexagon,
+                    icon: validation.valid ? "folder.fill" : "folder.badge.questionmark",
+                    isDark: isDark,
+                    size: 34
+                )
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -908,6 +1119,12 @@ struct WelcomeExperienceView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
             }
+
+            MonochromeFeatureGrid(
+                items: FeatureCardItem.notetakerCapabilities,
+                isDark: isDark,
+                columnsCount: 2
+            )
         }
     }
 
@@ -1006,6 +1223,55 @@ struct WelcomeExperienceView: View {
                         .foregroundStyle(secondaryText)
                 }
                 .padding(.top, 4)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Test Your Shortcut", systemImage: "waveform.and.mic")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                        Spacer()
+                        if !localState.shortcutTestText.isEmpty {
+                            Button("Clear") {
+                                localState.shortcutTestText = ""
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(secondaryText)
+                        }
+                    }
+
+                    Text("Click inside the box below and press \(normalKey) (or \(aiKey)) to try live dictation right here.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
+
+                    ZStack(alignment: .topLeading) {
+                        if localState.shortcutTestText.isEmpty {
+                            Text("Click here, press \(normalKey), and speak a sentence…")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(secondaryText.opacity(0.65))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $localState.shortcutTestText)
+                            .font(.system(size: 12.5))
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(height: 68)
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.75))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    )
+                }
+                .padding(spacious ? 16 : 13)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                )
             }
         }
     }
@@ -1020,14 +1286,23 @@ struct WelcomeExperienceView: View {
         action: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(granted ? Color(red: 0.22, green: 0.78, blue: 0.45) : monoAccentForeground)
-                .frame(width: 38, height: 38)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(granted ? Color.green.opacity(0.14) : monoAccentFill)
+            if granted {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.22, green: 0.78, blue: 0.45))
+                    .frame(width: 38, height: 38)
+                    .background(
+                        Circle()
+                            .fill(Color.green.opacity(0.14))
+                    )
+            } else {
+                MonochromeBadgeShape(
+                    shape: icon == "mic.fill" ? .circle : .capsule,
+                    icon: icon,
+                    isDark: isDark,
+                    size: 36
                 )
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

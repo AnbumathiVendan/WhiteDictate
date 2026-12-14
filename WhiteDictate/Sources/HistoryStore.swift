@@ -31,6 +31,28 @@ struct UsageStats: Equatable {
         let remMins = mins % 60
         return "\(hrs)h \(remMins)m"
     }
+
+    var averageWPM: Int {
+        guard totalDurationMs >= 1000, totalWords > 0 else { return 0 }
+        let minutes = Double(totalDurationMs) / 60000.0
+        return max(1, Int(round(Double(totalWords) / minutes)))
+    }
+
+    var formattedTimeSaved: String {
+        guard totalWords > 0 else { return "0m" }
+        // Compare speaking time against average ~40 WPM keyboard typing
+        let typingMinutes = Double(totalWords) / 40.0
+        let speakingMinutes = Double(totalDurationMs) / 60000.0
+        let savedSecs = max(0, Int(round((typingMinutes - speakingMinutes) * 60.0)))
+        if savedSecs < 60 {
+            return "\(savedSecs)s"
+        }
+        let mins = savedSecs / 60
+        if mins < 60 {
+            return "\(mins)m"
+        }
+        return "\(mins / 60)h \(mins % 60)m"
+    }
 }
 
 final class HistoryStore: ObservableObject {
@@ -49,7 +71,10 @@ final class HistoryStore: ObservableObject {
         self.dbURL = base.appendingPathComponent("history.db")
 
         try? FileManager.default.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: base.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: recordingsDir.path)
         openDatabase()
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dbURL.path)
         reload()
     }
 
@@ -303,6 +328,7 @@ final class HistoryStore: ObservableObject {
 
         do {
             try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             return true
         } catch {
             return false

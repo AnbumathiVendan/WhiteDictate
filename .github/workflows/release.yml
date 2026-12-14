@@ -106,6 +106,7 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: WhiteDictate ${{ steps.ver.outputs.tag }}
+          body_path: RELEASE_NOTES.md
           generate_release_notes: true
           files: |
             dist/WhiteDictate-${{ steps.ver.outputs.version }}-macOS-arm64.dmg
@@ -139,6 +140,9 @@ jobs:
           dmg_url = f"https://github.com/{repo}/releases/download/{tag}/{dmg_name}"
           zip_url = f"https://github.com/{repo}/releases/download/{tag}/{zip_name}"
 
+          notes_file = pathlib.Path("RELEASE_NOTES.md")
+          notes_body = notes_file.read_text().strip() if notes_file.exists() else "Automated macOS Apple Silicon release built via GitHub Actions."
+
           latest_path = pathlib.Path("docs/latest.json")
           latest = {
               "tag_name": tag,
@@ -151,7 +155,7 @@ jobs:
               "zip_name": zip_name,
               "zip_url": zip_url,
               "zip_size": zip_size,
-              "body": "Automated macOS Apple Silicon release built via GitHub Actions.",
+              "body": notes_body,
           }
           latest_path.write_text(json.dumps(latest, indent=2) + "\n")
 

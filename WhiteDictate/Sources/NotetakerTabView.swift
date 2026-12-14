@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 final class NotetakerTabLocalState: ObservableObject {
     @Published var viewingNote: MarkdownNoteItem?
+    @Published var isEditingViewingNote: Bool = false
+    @Published var editingNoteContent: String = ""
     @Published var copiedNoteID: String?
     @Published var searchText: String = ""
 }
@@ -15,9 +17,13 @@ struct NotetakerTabView: View {
     @ObservedObject var coordinator: DictationCoordinator
     @ObservedObject var hotkeyManager: HotkeyManager
     @ObservedObject var localState: NotetakerTabLocalState
+    @ObservedObject var scrollState: SettingsWindowLocalState
     let isDark: Bool
 
-    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
+    private var accentBlue: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
     private let noteAmber = Color(red: 1.0, green: 0.68, blue: 0.24)
 
     private var primaryText: Color {
@@ -41,7 +47,10 @@ struct NotetakerTabView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SearchScrollContainer(
+            pendingAnchor: $scrollState.pendingScrollAnchor,
+            highlightedAnchor: $scrollState.highlightedAnchor
+        ) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .center) {
                     Text("Notetaker")
@@ -66,7 +75,9 @@ struct NotetakerTabView: View {
                 .padding(.top, 18)
 
                 storageFolderSection
+                    .settingAnchor("notetaker_folder", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
                 shortcutAndFormattingSection
+                    .settingAnchor("notetaker_hotkey", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
                 notesListSection
             }
             .padding(.horizontal, 22)
@@ -80,6 +91,10 @@ struct NotetakerTabView: View {
                 hotkeyManager.captureTarget = nil
             }
             settingsStore.clearShortcutConflict()
+        }
+        .onChange(of: localState.viewingNote) { _, newNote in
+            localState.isEditingViewingNote = false
+            localState.editingNoteContent = newNote?.markdownContent ?? ""
         }
         .sheet(item: $localState.viewingNote) { note in
             notePreviewSheet(note)
@@ -193,9 +208,24 @@ struct NotetakerTabView: View {
 
                 Divider().opacity(0.35)
 
-                Toggle("Format saved .md notes with AI (Title, Summary & Key Points)", isOn: $settingsStore.settings.notetakerUseAIFormatting)
-                    .font(.system(size: 13))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Format Saved .md Notes with AI")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(primaryText)
+                        Text("Automatically structure notes with a title, summary, and bullet key points.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $settingsStore.settings.notetakerUseAIFormatting)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(6)
+                .settingAnchor("notetaker_ai", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+                .animation(.easeInOut(duration: 0.16), value: settingsStore.settings.notetakerUseAIFormatting)
             }
         }
     }
@@ -323,37 +353,90 @@ struct NotetakerTabView: View {
 
     private func notePreviewSheet(_ note: MarkdownNoteItem) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(note.title)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16.5, weight: .bold))
+                        .foregroundStyle(primaryText)
                     Text(note.filename)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryText)
                 }
                 Spacer()
-                Button("Open in Editor") {
-                    NSWorkspace.shared.open(note.url)
+
+                if localState.isEditingViewingNote {
+                    Button("Cancel") {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            localState.editingNoteContent = note.markdownContent
+                            localState.isEditingViewingNote = false
+                        }
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        if let updated = notetakerManager.updateNote(note, markdown: localState.editingNoteContent) {
+                            localState.viewingNote = updated
+                        }
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            localState.isEditingViewingNote = false
+                        }
+                    } label: {
+                        Label("Save", systemImage: "checkmark")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accentBlue)
+                } else {
+                    Button {
+                        localState.editingNoteContent = note.markdownContent
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            localState.isEditingViewingNote = true
+                        }
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("Open in Editor") {
+                        NSWorkspace.shared.open(note.url)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("Done") {
+                        localState.viewingNote = nil
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accentBlue)
                 }
-                .buttonStyle(.bordered)
-                Button("Done") {
-                    localState.viewingNote = nil
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(accentBlue)
             }
 
             Divider()
 
-            ScrollView {
-                Text(note.markdownContent)
+            if localState.isEditingViewingNote {
+                TextEditor(text: $localState.editingNoteContent)
                     .font(.system(size: 13, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(primaryText)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.04))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(cardBorder, lineWidth: 1)
+                            )
+                    )
+            } else {
+                ScrollView {
+                    MarkdownDocumentView(markdown: note.markdownContent, isDark: isDark)
+                        .textSelection(.enabled)
+                        .padding(6)
+                }
             }
         }
-        .padding(18)
-        .frame(width: 580, height: 460)
+        .padding(20)
+        .frame(width: 640, height: 520)
+        .preferredColorScheme(isDark ? .dark : .light)
     }
 
     private func actionIconButton(_ systemName: String, color: Color, help: String, action: @escaping () -> Void) -> some View {

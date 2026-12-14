@@ -66,23 +66,42 @@ final class FileTranscriber: ObservableObject {
         keepLastFive: Bool
     ) {
         guard !isTranscribing else { return }
-        guard !modelPath.isEmpty, FileManager.default.fileExists(atPath: modelPath) else {
-            errorMessage = "Parakeet model not found. Select it in Settings."
+        guard ModelManager.isModelPathValidOrAppleSpeech(modelPath) else {
+            errorMessage = "Speech model not found. Select one in Models."
             return
         }
 
         selectedFileURL = url
         isTranscribing = true
         progress = 0.05
-        statusMessage = "Decoding audio…"
+        statusMessage = modelPath == ModelManager.appleSpeechModelToken ? "Preparing Apple Speech…" : "Decoding audio…"
         transcript = ""
         errorMessage = nil
         control.reset()
 
         let ctrl = control
+        let languageCode = settings.dictationLanguageCode
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             do {
+                let rawText: String
+                let durationMs: Int
+
+                if modelPath == ModelManager.appleSpeechModelToken {
+                    await MainActor.run {
+                        self.progress = 0.25
+                        self.statusMessage = "Transcribing with Apple Speech…"
+                    }
+                    let asset = AVURLAsset(url: url)
+                    let dur = try? await asset.load(.duration)
+                    durationMs = max(0, Int((dur?.seconds ?? 0) * 1000))
+                    rawText = try AppleSpeechTranscriber.transcribeAudioFile(
+                        url: url,
+                        languageCode: languageCode,
+                        customWords: customWords,
+                        isCancelled: { ctrl.isCancelled() }
+                    )
+                } else {
                 let pcm = try await Self.decodeTo16kMonoFloat32(url: url)
                 guard !pcm.isEmpty else {
                     throw NSError(domain: "WhiteDictate.File", code: 1, userInfo: [
@@ -97,7 +116,7 @@ final class FileTranscriber: ObservableObject {
 
                 await MainActor.run {
                     self.progress = 0.15
-                    self.statusMessage = "Loading Parakeet model…"
+                    self.statusMessage = "Loading speech model…"
                 }
 
                 var errBuf = [CChar](repeating: 0, count: 512)
@@ -119,7 +138,7 @@ final class FileTranscriber: ObservableObject {
                     wd_engine_destroy(eng)
                 }
 
-                // Chunk in 90-second segments (within Parakeet's 120s offline attention cap)
+                // Chunk in 90-second segments (within local model 120s offline attention cap)
                 let chunkSize = 90 * 16000
                 let totalChunks = max(1, (pcm.count + chunkSize - 1) / chunkSize)
                 var rawParts: [String] = []
@@ -151,6 +170,7 @@ final class FileTranscriber: ObservableObject {
 
                     var outTextPtr: UnsafeMutablePointer<CChar>?
                     var runErr = [CChar](repeating: 0, count: 512)
+                    let translateToEnglish = (settings.translationTargetLanguageCode == "en" && settings.aiProvider == .off)
                     let st = slice.withUnsafeBufferPointer { pcmBuf -> Int32 in
                         if cVocabPtrs.isEmpty {
                             return wd_offline_run(
@@ -159,6 +179,8 @@ final class FileTranscriber: ObservableObject {
                                 Int32(pcmBuf.count),
                                 nil,
                                 0,
+                                languageCode,
+                                translateToEnglish,
                                 &outTextPtr,
                                 &runErr,
                                 Int32(runErr.count)
@@ -171,6 +193,8 @@ final class FileTranscriber: ObservableObject {
                                     Int32(pcmBuf.count),
                                     vocabBuf.baseAddress,
                                     Int32(vocabBuf.count),
+                                    languageCode,
+                                    translateToEnglish,
                                     &outTextPtr,
                                     &runErr,
                                     Int32(runErr.count)
@@ -206,7 +230,9 @@ final class FileTranscriber: ObservableObject {
                     }
                 }
 
-                let rawText = rawParts.joined(separator: " ")
+                rawText = rawParts.joined(separator: " ")
+                durationMs = pcm.count * 1000 / 16000
+                }
                 var cleaned = TextCleanup.cleanFast(
                     rawText,
                     removeFillers: removeFillers,
@@ -220,7 +246,6 @@ final class FileTranscriber: ObservableObject {
                 }
 
                 let finalCleaned = cleaned
-                let durationMs = pcm.count * 1000 / 16000
                 await MainActor.run {
                     self.transcript = finalCleaned
                     self.progress = 1.0

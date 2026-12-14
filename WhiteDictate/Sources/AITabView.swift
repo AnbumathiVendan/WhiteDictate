@@ -13,8 +13,11 @@ final class AITabLocalState: ObservableObject {
     @Published var testError: String?
     @Published var isTesting: Bool = false
     @Published var validationByProvider: [AIProviderKind: APIKeyValidationState] = [:]
+    @Published var validationByKeySlot: [String: APIKeyValidationState] = [:]
+    @Published var revealedKeySlots: Set<String> = []
     @Published var expandedModelsByProvider: [AIProviderKind: Bool] = [:]
     var validationTasks: [AIProviderKind: Task<Void, Never>] = [:]
+    var slotValidationTasks: [String: Task<Void, Never>] = [:]
 }
 
 struct AITabView: View {
@@ -22,9 +25,16 @@ struct AITabView: View {
     @ObservedObject var secretsStore: AISecretsStore
     @ObservedObject var hotkeyManager: HotkeyManager
     @ObservedObject var localState: AITabLocalState
+    @ObservedObject var scrollState: SettingsWindowLocalState
     let isDark: Bool
 
-    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
+    private var accentBlue: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
+    private var accentFg: Color {
+        ThemePalette.accentForeground(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
 
     private var primaryText: Color {
         isDark ? Color.white.opacity(0.95) : Color(red: 0.08, green: 0.09, blue: 0.12)
@@ -47,7 +57,10 @@ struct AITabView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SearchScrollContainer(
+            pendingAnchor: $scrollState.pendingScrollAnchor,
+            highlightedAnchor: $scrollState.highlightedAnchor
+        ) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("AI Post-Processing")
@@ -82,14 +95,21 @@ struct AITabView: View {
                 }
 
                 aiShortcutSection
+                    .settingAnchor("ai_hotkey", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
 
                 providerSelectorSection
+                    .settingAnchor("ai_provider", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
 
                 if selectedProvider != .off {
                     providerConfigSection
+                        .settingAnchor("ai_model", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
                 }
 
                 promptInjectionSection
+                    .settingAnchor("ai_prompt", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+
+                smartAppProfilesSection
+                    .settingAnchor("smart_app_profiles", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
 
                 if selectedProvider != .off {
                     testConnectionSection
@@ -251,7 +271,7 @@ struct AITabView: View {
         case .off: return "Fast cleanup only"
         case .appleIntelligence: return TextCleanup.isAppleIntelligenceAvailable ? "On-device macOS" : "Unavailable"
         case .local: return "Ollama / LM Studio"
-        case .google, .openai, .anthropic: return ""
+        case .google, .openai, .anthropic, .groq, .openRouter, .mistral, .deepSeek: return ""
         }
     }
 
@@ -368,13 +388,14 @@ struct AITabView: View {
                                     ? selectedProvider.presetModels
                                     : AIPostProcessor.orderGoogleModels(filteredDiscovered)
                             }
-                            return !discovered.isEmpty ? discovered : selectedProvider.presetModels
+                            let filtered = AIPostProcessor.orderAndFilterModels(discovered, provider: selectedProvider)
+                            return !filtered.isEmpty ? filtered : selectedProvider.presetModels
                         }()
                         if !rawChips.isEmpty {
-                            let isGoogle = selectedProvider == .google
                             let isExpanded = localState.expandedModelsByProvider[selectedProvider] ?? false
-                            let hasOverflow = isGoogle && rawChips.count > 3
-                            let visibleChips = (hasOverflow && !isExpanded) ? Array(rawChips.prefix(3)) : rawChips
+                            let collapseLimit = (selectedProvider == .google) ? 3 : 6
+                            let hasOverflow = rawChips.count > collapseLimit
+                            let visibleChips = (hasOverflow && !isExpanded) ? Array(rawChips.prefix(collapseLimit)) : rawChips
 
                             if hasOverflow && isExpanded {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -424,7 +445,7 @@ struct AITabView: View {
                                                 }
                                             } label: {
                                                 HStack(spacing: 4) {
-                                                    Text("+\(rawChips.count - 3) more")
+                                                    Text("+\(rawChips.count - collapseLimit) more")
                                                     Image(systemName: "chevron.down")
                                                         .font(.system(size: 9.5, weight: .semibold))
                                                 }
@@ -448,79 +469,57 @@ struct AITabView: View {
 
                     Divider().opacity(0.35)
 
-                    // API Key (required for cloud providers, optional for local servers)
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            Text(selectedProvider == .local ? "Bearer Token (Optional)" : "\(selectedProvider.displayName) API Key")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(primaryText)
-                            Spacer()
-                            if secretsStore.hasAPIKey(for: selectedProvider) {
-                                Button("Clear") {
-                                    localState.validationTasks[selectedProvider]?.cancel()
-                                    localState.validationByProvider[selectedProvider] = .idle
-                                    localState.apiKeyInput = ""
-                                    secretsStore.setAPIKey("", for: selectedProvider)
+                    // API Keys (single optional token for local server, multi-key backup list for cloud providers)
+                    if selectedProvider == .local {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text("Bearer Token (Optional)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Spacer()
+                                if secretsStore.hasAPIKey(for: .local) {
+                                    Button {
+                                        localState.apiKeyInput = ""
+                                        secretsStore.setAPIKey("", for: .local)
+                                    } label: {
+                                        Text("Clear")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(isDark ? Color(red: 0.96, green: 0.40, blue: 0.40) : Color(red: 0.80, green: 0.18, blue: 0.18))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                Group {
+                                    if localState.showAPIKey {
+                                        TextField(apiKeyPlaceholder, text: $localState.apiKeyInput)
+                                    } else {
+                                        SecureField(apiKeyPlaceholder, text: $localState.apiKeyInput)
+                                    }
+                                }
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(inputFieldBackground)
+                                .onChange(of: localState.apiKeyInput) { _, newValue in
+                                    secretsStore.setAPIKey(newValue, for: .local)
+                                }
+
+                                Button {
+                                    localState.showAPIKey.toggle()
+                                } label: {
+                                    Image(systemName: localState.showAPIKey ? "eye.slash" : "eye")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(secondaryText)
+                                        .frame(width: 28, height: 28)
+                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(cardFill))
                                 }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.red.opacity(0.85))
                             }
                         }
-
-                        HStack(spacing: 8) {
-                            Group {
-                                if localState.showAPIKey {
-                                    TextField(apiKeyPlaceholder, text: $localState.apiKeyInput)
-                                } else {
-                                    SecureField(apiKeyPlaceholder, text: $localState.apiKeyInput)
-                                }
-                            }
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(inputFieldBackground)
-                            .onChange(of: localState.apiKeyInput) { _, newValue in
-                                secretsStore.setAPIKey(newValue, for: selectedProvider)
-                                if selectedProvider.requiresAPIKey {
-                                    scheduleValidation(for: selectedProvider, key: newValue, debounce: true)
-                                }
-                            }
-                            .onSubmit {
-                                if selectedProvider.requiresAPIKey {
-                                    scheduleValidation(for: selectedProvider, key: localState.apiKeyInput, debounce: false)
-                                }
-                            }
-
-                            Button {
-                                localState.showAPIKey.toggle()
-                            } label: {
-                                Image(systemName: localState.showAPIKey ? "eye.slash" : "eye")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(secondaryText)
-                                    .frame(width: 28, height: 28)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(cardFill)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help(localState.showAPIKey ? "Hide API key" : "Reveal API key")
-
-                            if selectedProvider.requiresAPIKey {
-                                Button("Verify") {
-                                    scheduleValidation(for: selectedProvider, key: localState.apiKeyInput, debounce: false)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(localState.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                        }
-
-                        if selectedProvider.requiresAPIKey {
-                            validationStatusRow(for: selectedProvider)
-                        }
+                    } else {
+                        multiKeyManagementSection
                     }
                 }
             }
@@ -555,7 +554,7 @@ struct AITabView: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? Color.white : primaryText)
+                            .foregroundStyle(selected ? accentFg : primaryText)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(
@@ -569,18 +568,186 @@ struct AITabView: View {
 
                 TextEditor(text: $settingsStore.settings.aiSystemPrompt)
                     .font(.system(size: 12.5))
+                    .lineSpacing(3)
                     .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(minHeight: 84, maxHeight: 130)
+                    .padding(12)
+                    .frame(minHeight: 165, maxHeight: 250)
                     .background(inputFieldBackground)
 
-                Toggle("Automatically inject Custom Words into AI prompt", isOn: $settingsStore.settings.aiIncludeCustomWordsInPrompt)
-                    .font(.system(size: 12.5))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Include Preceding Paragraph Context")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(primaryText)
+                        Text("Reads text right before your cursor so mid-paragraph dictation matches capitalization, tense, and names.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $settingsStore.settings.aiUseParagraphContext)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(6)
+                .settingAnchor("ai_context", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+                .animation(.easeInOut(duration: 0.16), value: settingsStore.settings.aiUseParagraphContext)
 
-                Toggle("App-Aware AI Formatting (adapt tone for Mail, Slack, Code Editors & Notes)", isOn: $settingsStore.settings.appAwareAIFormatting)
-                    .font(.system(size: 12.5))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 12) {
+                    Text("Automatically inject Custom Words into AI prompt")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(primaryText)
+                    Spacer()
+                    Toggle("", isOn: $settingsStore.settings.aiIncludeCustomWordsInPrompt)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .animation(.easeInOut(duration: 0.16), value: settingsStore.settings.aiIncludeCustomWordsInPrompt)
+
+                HStack(spacing: 12) {
+                Text("App-Aware AI Formatting (adapt tone for Mail, Slack, Code Editors & Notes)")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(primaryText)
+                Spacer()
+                Toggle("", isOn: $settingsStore.settings.appAwareAIFormatting)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            .animation(.easeInOut(duration: 0.16), value: settingsStore.settings.appAwareAIFormatting)
+        }
+    }
+}
+
+    // MARK: - Smart App Profiles
+
+    private var smartAppProfilesSection: some View {
+        sectionCard(title: "Smart App Profiles") {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Enable Smart App Profiles")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(primaryText)
+                        Text("Automatically overrides Normal or AI Dictation with each app's preferred behavior or Custom Style.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $settingsStore.settings.enableSmartAppProfiles)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+
+                if settingsStore.settings.enableSmartAppProfiles {
+                    Divider().opacity(0.35)
+
+                    ForEach($settingsStore.settings.smartAppProfiles) { $profile in
+                        HStack(spacing: 8) {
+                            Toggle("", isOn: $profile.isEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(profile.appName)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+                                    .lineLimit(1)
+                                Text(profile.bundleIdentifier)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(secondaryText)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 6)
+
+                            Picker("", selection: $profile.action) {
+                                ForEach(SmartAppAction.allCases) { action in
+                                    Text(action.displayName).tag(action)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 175)
+
+                            if profile.action == .customStyle {
+                                Picker(
+                                    "",
+                                    selection: Binding(
+                                        get: { profile.customStyleID ?? settingsStore.settings.customStyles.first?.id ?? UUID() },
+                                        set: { profile.customStyleID = $0 }
+                                    )
+                                ) {
+                                    ForEach(settingsStore.settings.customStyles) { style in
+                                        Text(style.name).tag(style.id)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 135)
+                            }
+
+                            Button {
+                                settingsStore.settings.smartAppProfiles.removeAll { $0.id == profile.id }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove profile")
+                        }
+                        .padding(.vertical, 3)
+                    }
+
+                    HStack {
+                        Button {
+                            pickMacAppForProfile()
+                        } label: {
+                            Label("Add Mac App…", systemImage: "plus")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Spacer()
+
+                        Button("Restore Defaults") {
+                            settingsStore.settings.smartAppProfiles = SmartAppProfile.starterProfiles
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(accentBlue)
+                    }
+                }
+            }
+        }
+    }
+
+    private func pickMacAppForProfile() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.applicationBundle]
+        if panel.runModal() == .OK, let appURL = panel.url,
+           let bundle = Bundle(url: appURL),
+           let bundleID = bundle.bundleIdentifier {
+            let displayName = (bundle.infoDictionary?["CFBundleDisplayName"] as? String)
+                ?? (bundle.infoDictionary?["CFBundleName"] as? String)
+                ?? appURL.deletingPathExtension().lastPathComponent
+            if !settingsStore.settings.smartAppProfiles.contains(where: { $0.bundleIdentifier.caseInsensitiveCompare(bundleID) == .orderedSame }) {
+                settingsStore.settings.smartAppProfiles.append(
+                    SmartAppProfile(
+                        appName: displayName,
+                        bundleIdentifier: bundleID,
+                        isEnabled: true,
+                        action: .aiDictation,
+                        customStyleID: settingsStore.settings.customStyles.first?.id
+                    )
+                )
             }
         }
     }
@@ -650,6 +817,9 @@ struct AITabView: View {
         case .google: return "AIza…"
         case .openai: return "sk-…"
         case .anthropic: return "sk-ant-…"
+        case .groq: return "gsk_…"
+        case .openRouter: return "sk-or-…"
+        case .mistral, .deepSeek: return "API key…"
         default: return "Optional token"
         }
     }
@@ -685,9 +855,181 @@ struct AITabView: View {
     }
 
     @ViewBuilder
-    private func validationStatusRow(for provider: AIProviderKind) -> some View {
-        let state = localState.validationByProvider[provider] ?? .idle
-        switch state {
+    private var multiKeyManagementSection: some View {
+        let keys = secretsStore.apiKeys(for: selectedProvider)
+        let rowCount = max(1, keys.count)
+        let activeIdx = secretsStore.activeKeyIndex(for: selectedProvider)
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(selectedProvider.displayName) API Keys")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(primaryText)
+                    Text("Add backup keys in case a primary key hits its quota. Failover order: backup keys → other providers → Apple Intelligence.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer()
+                Button {
+                    let newIdx = secretsStore.addAPIKey("", for: selectedProvider)
+                    let slot = keySlotID(provider: selectedProvider, index: newIdx)
+                    localState.revealedKeySlots.insert(slot)
+                } label: {
+                    Label("Add Backup Key", systemImage: "plus")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            ForEach(0..<rowCount, id: \.self) { idx in
+                let keyVal = idx < keys.count ? keys[idx] : ""
+                let slotID = keySlotID(provider: selectedProvider, index: idx)
+                let isActive = idx == activeIdx
+                let isRevealed = localState.revealedKeySlots.contains(slotID)
+                let slotState = localState.validationByKeySlot[slotID] ?? (isActive ? (localState.validationByProvider[selectedProvider] ?? .idle) : .idle)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Button {
+                            secretsStore.setActiveKeyIndex(idx, for: selectedProvider)
+                            if let cachedSlot = localState.validationByKeySlot[slotID] {
+                                localState.validationByProvider[selectedProvider] = cachedSlot
+                            } else if !keyVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                scheduleSlotValidation(for: selectedProvider, index: idx, key: keyVal, debounce: false)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(idx == 0 && keys.count <= 1 ? "Primary" : (isActive ? "Active #\(idx + 1)" : "Key #\(idx + 1)"))
+                                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                            }
+                            .foregroundStyle(isActive ? accentFg : secondaryText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isActive ? accentBlue : cardFill)
+                                    .overlay(Capsule(style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(isActive ? "Currently active key" : "Use this key as primary")
+
+                        Group {
+                            if isRevealed {
+                                TextField(apiKeyPlaceholder, text: Binding(
+                                    get: { idx < secretsStore.apiKeys(for: selectedProvider).count ? secretsStore.apiKeys(for: selectedProvider)[idx] : "" },
+                                    set: { newVal in
+                                        secretsStore.updateAPIKey(newVal, at: idx, for: selectedProvider)
+                                        scheduleSlotValidation(for: selectedProvider, index: idx, key: newVal, debounce: true)
+                                    }
+                                ))
+                            } else {
+                                SecureField(apiKeyPlaceholder, text: Binding(
+                                    get: { idx < secretsStore.apiKeys(for: selectedProvider).count ? secretsStore.apiKeys(for: selectedProvider)[idx] : "" },
+                                    set: { newVal in
+                                        secretsStore.updateAPIKey(newVal, at: idx, for: selectedProvider)
+                                        scheduleSlotValidation(for: selectedProvider, index: idx, key: newVal, debounce: true)
+                                    }
+                                ))
+                            }
+                        }
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6.5)
+                        .background(inputFieldBackground)
+                        .onSubmit {
+                            scheduleSlotValidation(for: selectedProvider, index: idx, key: keyVal, debounce: false)
+                        }
+
+                        Button {
+                            if isRevealed {
+                                localState.revealedKeySlots.remove(slotID)
+                            } else {
+                                localState.revealedKeySlots.insert(slotID)
+                            }
+                        } label: {
+                            Image(systemName: isRevealed ? "eye.slash" : "eye")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                                .frame(width: 26, height: 26)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(cardFill))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button("Verify") {
+                            scheduleSlotValidation(for: selectedProvider, index: idx, key: keyVal, debounce: false)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(keyVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        if keys.count > 1 || !keyVal.isEmpty {
+                            Button {
+                                localState.slotValidationTasks[slotID]?.cancel()
+                                localState.validationByKeySlot.removeValue(forKey: slotID)
+                                if keys.count <= 1 {
+                                    secretsStore.setAPIKey("", for: selectedProvider)
+                                    localState.validationByProvider[selectedProvider] = .idle
+                                } else {
+                                    secretsStore.removeAPIKey(at: idx, for: selectedProvider)
+                                }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(isDark ? Color(red: 0.96, green: 0.40, blue: 0.40) : Color(red: 0.80, green: 0.18, blue: 0.18))
+                                    .frame(width: 26, height: 26)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(cardFill))
+                            }
+                            .buttonStyle(.plain)
+                            .help(keys.count <= 1 ? "Clear API key" : "Remove backup key")
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        validationStatusRow(for: selectedProvider, state: slotState)
+                        let cooldownSecs = secretsStore.cooldownRemainingSeconds(for: selectedProvider, index: idx)
+                        if cooldownSecs > 0 {
+                            Text("Cooldown \((cooldownSecs + 59) / 60)m (HTTP 429)")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+
+            Divider().opacity(0.35).padding(.top, 2)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Auto-switch on API error without asking")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(primaryText)
+                    Text("Off by default: WhiteDictate asks before moving to the next key or Apple Intelligence when a key fails.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer()
+                Toggle("", isOn: $settingsStore.settings.autoFailoverAIWithoutAsking)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    private func keySlotID(provider: AIProviderKind, index: Int) -> String {
+        "\(provider.rawValue)#\(index)"
+    }
+
+    @ViewBuilder
+    private func validationStatusRow(for provider: AIProviderKind, state: APIKeyValidationState? = nil) -> some View {
+        let resolvedState = state ?? (localState.validationByProvider[provider] ?? .idle)
+        switch resolvedState {
         case .idle:
             EmptyView()
         case .checking:
@@ -729,6 +1071,66 @@ struct AITabView: View {
         }
     }
 
+    private func scheduleSlotValidation(for provider: AIProviderKind, index: Int, key: String, debounce: Bool) {
+        let slotID = keySlotID(provider: provider, index: index)
+        localState.slotValidationTasks[slotID]?.cancel()
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            localState.validationByKeySlot[slotID] = .idle
+            if index == secretsStore.activeKeyIndex(for: provider) {
+                localState.validationByProvider[provider] = .idle
+            }
+            return
+        }
+
+        localState.validationByKeySlot[slotID] = .checking
+        if index == secretsStore.activeKeyIndex(for: provider) {
+            localState.validationByProvider[provider] = .checking
+        }
+        let localURL = settingsStore.settings.aiLocalBaseURL
+        localState.slotValidationTasks[slotID] = Task {
+            if debounce {
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                if Task.isCancelled { return }
+            }
+            let outcome = await AIPostProcessor.validateAPIKeyAndFetchModels(
+                provider: provider,
+                apiKey: trimmed,
+                localBaseURL: localURL
+            )
+            if Task.isCancelled { return }
+            await MainActor.run {
+                let currentList = secretsStore.apiKeys(for: provider)
+                if currentList.indices.contains(index), currentList[index] == trimmed {
+                    localState.validationByKeySlot[slotID] = outcome.state
+                    if index == secretsStore.activeKeyIndex(for: provider) {
+                        localState.validationByProvider[provider] = outcome.state
+                    }
+                    if !outcome.models.isEmpty {
+                        secretsStore.discoveredModelsByProvider[provider] = outcome.models
+                        applyPreferredDefaultIfInvalid(provider: provider, available: outcome.models)
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyPreferredDefaultIfInvalid(provider: AIProviderKind, available: [String]) {
+        let current = settingsStore.settings.selectedModel(for: provider)
+        if provider == .google {
+            if !available.contains(current) || !AIPostProcessor.isRelevantGoogleTextModel(current),
+               let best = AIPostProcessor.preferredGoogleModel(from: available) {
+                settingsStore.settings.aiModelByProvider[AIProviderKind.google.rawValue] = best
+            }
+        } else if !AIPostProcessor.isRelevantChatModel(current, provider: provider) || (!available.isEmpty && !available.contains(current)) {
+            if available.contains(provider.defaultModel) {
+                settingsStore.settings.aiModelByProvider[provider.rawValue] = provider.defaultModel
+            } else if let first = available.first {
+                settingsStore.settings.aiModelByProvider[provider.rawValue] = first
+            }
+        }
+    }
+
     private func scheduleValidation(for provider: AIProviderKind, key: String, debounce: Bool) {
         localState.validationTasks[provider]?.cancel()
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -751,18 +1153,13 @@ struct AITabView: View {
             )
             if Task.isCancelled { return }
             await MainActor.run {
-                // Only apply if key hasn't changed while request was in flight
                 if secretsStore.apiKey(for: provider) == trimmed {
                     localState.validationByProvider[provider] = outcome.state
+                    let activeSlot = keySlotID(provider: provider, index: secretsStore.activeKeyIndex(for: provider))
+                    localState.validationByKeySlot[activeSlot] = outcome.state
                     if !outcome.models.isEmpty {
                         secretsStore.discoveredModelsByProvider[provider] = outcome.models
-                        if provider == .google {
-                            let current = settingsStore.settings.selectedModel(for: .google)
-                            if !outcome.models.contains(current),
-                               let best = AIPostProcessor.preferredGoogleModel(from: outcome.models) {
-                                settingsStore.settings.aiModelByProvider[AIProviderKind.google.rawValue] = best
-                            }
-                        }
+                        applyPreferredDefaultIfInvalid(provider: provider, available: outcome.models)
                     }
                 }
             }
@@ -776,7 +1173,7 @@ struct AITabView: View {
         }
         .buttonStyle(.plain)
         .font(.system(size: 11, weight: active ? .semibold : .medium, design: .monospaced))
-        .foregroundStyle(active ? Color.white : primaryText)
+        .foregroundStyle(active ? accentFg : primaryText)
         .lineLimit(1)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)

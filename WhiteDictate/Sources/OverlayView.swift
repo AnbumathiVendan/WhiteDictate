@@ -10,6 +10,7 @@ final class OverlayViewModel: ObservableObject {
     @Published var isFinalizing = false
     @Published var isPolishingAI = false
     @Published var isNoteReviewing = false
+    @Published var isEditingNotePreview = false
     @Published var noteReviewContent = ""
     @Published var noteReviewError: String?
     @Published var showDeleteConfirmation = false
@@ -19,6 +20,7 @@ final class OverlayViewModel: ObservableObject {
     @Published var committedText = ""
     @Published var tentativeText = ""
     @Published var errorMessage: String?
+    @Published var suggestedCustomWord: String?
     @Published var pulseDot = false
     @Published var isHoveringCancel = false
     @Published var isHoveringDone = false
@@ -37,10 +39,10 @@ struct OverlayView: View {
     let onStop: () -> Void
     let onSaveNote: () -> Void
     let onDeleteNote: () -> Void
+    let onAcceptSuggestedWord: (String) -> Void
+    let onDismissSuggestedWord: () -> Void
     let onSizeChanged: (CGSize) -> Void
 
-    private let accentCyan = Color(red: 0.18, green: 0.88, blue: 0.98)
-    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
     private let noteAmber = Color(red: 1.0, green: 0.68, blue: 0.24)
 
     private var isDark: Bool {
@@ -51,25 +53,45 @@ struct OverlayView: View {
         ThemePalette(isDark: isDark)
     }
 
-    private var showTranscriptDrawer: Bool {
-        !viewModel.isNoteReviewing && (viewModel.hasTranscriptText || viewModel.errorMessage != nil) && viewModel.savedBadgeText == nil
+    private var userAccent: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
     }
 
-    private var dictateMono: Color {
-        isDark ? Color.white : Color(white: 0.10)
+    private var userAccentFg: Color {
+        ThemePalette.accentForeground(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
+    private var popupStyle: OverlayPopupStyle {
+        settingsStore.settings.overlayPopupStyle
+    }
+
+    private var showTranscriptDrawer: Bool {
+        !viewModel.isNoteReviewing && (viewModel.hasTranscriptText || viewModel.errorMessage != nil) && viewModel.savedBadgeText == nil
     }
 
     private var activeAccent: Color {
         if viewModel.savedBadgeText != nil {
             return Color(red: 0.22, green: 0.86, blue: 0.52)
         }
-        return viewModel.sessionKind == .notetaker ? noteAmber : dictateMono
+        return viewModel.sessionKind == .notetaker ? noteAmber : userAccent
     }
 
     private var dockWidth: CGFloat {
-        if viewModel.isNoteReviewing { return 460 }
+        if viewModel.isNoteReviewing { return 540 }
+        if viewModel.suggestedCustomWord != nil { return 388 }
         if viewModel.savedBadgeText != nil { return 324 }
-        return showTranscriptDrawer ? 440 : 324
+        switch popupStyle {
+        case .classicCard:
+            return showTranscriptDrawer ? 440 : 324
+        case .compactPill:
+            return showTranscriptDrawer ? 420 : 258
+        case .siriSphere:
+            return showTranscriptDrawer ? 400 : 120
+        }
+    }
+
+    private var drawerCornerRadius: CGFloat {
+        popupStyle == .classicCard ? 16 : 18
     }
 
     var body: some View {
@@ -86,44 +108,77 @@ struct OverlayView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(dockBorderGradient, lineWidth: 1.15)
+                            .strokeBorder(dockHairlineBorder, lineWidth: 1)
                     )
-                    .shadow(color: palette.shadowColor, radius: 18, x: 0, y: 6)
+                    .shadow(color: palette.shadowColor, radius: 14, x: 0, y: 6)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if showTranscriptDrawer {
                 transcriptDrawer
                     .frame(width: dockWidth)
                     .background(
                         ZStack {
-                            ModernGlassBackground(isDark: isDark, cornerRadius: 16)
+                            ModernGlassBackground(isDark: isDark, cornerRadius: drawerCornerRadius)
                             palette.surfaceTint
                         }
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: drawerCornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(dockBorderGradient, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: drawerCornerRadius, style: .continuous)
+                            .strokeBorder(dockHairlineBorder, lineWidth: 1)
                     )
-                    .shadow(color: palette.shadowColor, radius: 16, x: 0, y: 6)
+                    .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 5)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if !viewModel.isNoteReviewing {
-                dockBar
-                    .frame(width: dockWidth)
-                    .background(
-                        ZStack {
-                            ModernGlassBackground(isDark: isDark, cornerRadius: 16)
-                            palette.surfaceTint
-                        }
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(dockBorderGradient, lineWidth: 1.15)
-                    )
-                    .shadow(color: activeAccent.opacity(isDark ? 0.22 : 0.16), radius: 14, x: 0, y: 5)
-                    .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 6)
+                if let suggested = viewModel.suggestedCustomWord {
+                    suggestedWordBar(word: suggested)
+                        .frame(width: 388)
+                        .background(
+                            ZStack {
+                                ModernGlassBackground(isDark: isDark, cornerRadius: 16)
+                                palette.surfaceTint
+                            }
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(dockHairlineBorder, lineWidth: 1)
+                        )
+                        .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 5)
+                } else if viewModel.savedBadgeText != nil || popupStyle == .classicCard {
+                    dockBar
+                        .frame(width: popupStyle == .classicCard ? dockWidth : 324)
+                        .background(
+                            ZStack {
+                                ModernGlassBackground(isDark: isDark, cornerRadius: 16)
+                                palette.surfaceTint
+                            }
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(dockHairlineBorder, lineWidth: 1)
+                        )
+                        .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 5)
+                } else if popupStyle == .compactPill {
+                    compactPillBar
+                        .frame(width: showTranscriptDrawer ? 284 : 258)
+                        .background(
+                            ZStack {
+                                ModernGlassBackground(isDark: isDark, cornerRadius: 21)
+                                palette.surfaceTint
+                            }
+                        )
+                        .clipShape(Capsule(style: .continuous))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(dockHairlineBorder, lineWidth: 1)
+                        )
+                        .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 5)
+                } else {
+                    siriSphereOrb
+                }
             }
         }
         .padding(20)
@@ -148,6 +203,11 @@ struct OverlayView: View {
                 }
             }
         }
+        .onChange(of: viewModel.isNoteReviewing) { _, reviewing in
+            if !reviewing {
+                viewModel.isEditingNotePreview = false
+            }
+        }
         .onChange(of: viewModel.isVisible) { _, visible in
             if visible {
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
@@ -163,25 +223,8 @@ struct OverlayView: View {
         }
     }
 
-    private var dockBorderGradient: LinearGradient {
-        if viewModel.sessionKind.isDictation && viewModel.savedBadgeText == nil {
-            return LinearGradient(
-                colors: isDark
-                    ? [Color.white.opacity(0.45), Color.white.opacity(0.12), Color.white.opacity(0.28)]
-                    : [Color.black.opacity(0.28), Color.white.opacity(0.85), Color.black.opacity(0.18)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        return LinearGradient(
-            colors: [
-                activeAccent.opacity(isDark ? 0.62 : 0.55),
-                isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.85),
-                activeAccent.opacity(isDark ? 0.42 : 0.35),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+    private var dockHairlineBorder: Color {
+        isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.11)
     }
 
     private var noteReviewCard: some View {
@@ -207,6 +250,32 @@ struct OverlayView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Capsule(style: .continuous).fill(palette.cardBackground))
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        viewModel.isEditingNotePreview.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: viewModel.isEditingNotePreview ? "eye" : "pencil")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(viewModel.isEditingNotePreview ? "Preview" : "Edit")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(palette.primaryText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(palette.cardBackground)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.12), lineWidth: 1)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(viewModel.isEditingNotePreview ? "Preview formatted Markdown" : "Edit raw Markdown")
             }
 
             if let noteErr = viewModel.noteReviewError {
@@ -227,20 +296,41 @@ struct OverlayView: View {
                 )
             }
 
-            TextEditor(text: $viewModel.noteReviewContent)
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(palette.primaryText)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(minHeight: 132, maxHeight: 200)
+            if viewModel.isEditingNotePreview {
+                TextEditor(text: $viewModel.noteReviewContent)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(palette.primaryText)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(minHeight: 200, maxHeight: 300)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.68))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 1)
+                            )
+                    )
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    MarkdownDocumentView(
+                        markdown: viewModel.noteReviewContent,
+                        isDark: isDark,
+                        compact: true
+                    )
+                    .textSelection(.enabled)
+                    .padding(12)
+                }
+                .frame(minHeight: 200, maxHeight: 300)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isDark ? Color.black.opacity(0.32) : Color.white.opacity(0.68))
+                        .fill(isDark ? Color.black.opacity(0.28) : Color.white.opacity(0.62))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 1)
                         )
                 )
+            }
 
             if viewModel.showDeleteConfirmation {
                 HStack(spacing: 8) {
@@ -376,6 +466,59 @@ struct OverlayView: View {
         }
     }
 
+    private func suggestedWordBar(word: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "book.closed.fill")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(userAccent)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill(userAccent.opacity(isDark ? 0.18 : 0.12))
+                )
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Add to Dictionary?")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(palette.secondaryText)
+                Text("\"\(word)\"")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                onAcceptSuggestedWord(word)
+            } label: {
+                Text("Add")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isDark ? Color.black : Color.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isDark ? Color.white : Color(white: 0.12))
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onDismissSuggestedWord) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.secondaryText)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(palette.cardBackground))
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
     private var dockBar: some View {
         HStack(spacing: 10) {
             emblemIndicator
@@ -452,19 +595,142 @@ struct OverlayView: View {
         .frame(height: 48)
     }
 
+    private var compactPillBar: some View {
+        HStack(spacing: 9) {
+            Circle()
+                .fill(activeAccent)
+                .frame(width: 8, height: 8)
+                .scaleEffect(viewModel.pulseDot ? 1.15 : 0.85)
+
+            if viewModel.isPolishingAI || viewModel.isFinalizing || viewModel.isLoadingModel {
+                ProgressView()
+                    .controlSize(.small)
+                    .colorScheme(isDark ? .dark : .light)
+                Text(statusSubtitleText)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.primaryText)
+                    .lineLimit(1)
+            } else {
+                compactSpectrumView
+                Text(statusSubtitleText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.secondaryText)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            Spacer(minLength: 2)
+
+            HStack(spacing: 5) {
+                Button(action: onStop) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(doneIconColor)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(doneButtonColor))
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isFinalizing || viewModel.isPolishingAI)
+
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.cancelIcon)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(palette.cancelFill))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+    }
+
+    private var siriSphereOrb: some View {
+        let levels = viewModel.waveformBars
+        let avgLevel = levels.isEmpty ? 0.15 : (levels.reduce(0, +) / CGFloat(levels.count))
+        let busy = viewModel.isPolishingAI || viewModel.isFinalizing || viewModel.isLoadingModel
+
+        return HStack(spacing: 10) {
+            Button(action: onStop) {
+                ZStack {
+                    Circle()
+                        .fill(ModernGlassBackgroundNSWrapperColor.orbFill(isDark: isDark))
+                        .frame(width: 68, height: 68)
+                        .background(
+                            ZStack {
+                                ModernGlassBackground(isDark: isDark, cornerRadius: 34)
+                                palette.surfaceTint
+                            }
+                            .clipShape(Circle())
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(dockHairlineBorder, lineWidth: 1.1)
+                        )
+                        .shadow(color: palette.shadowColor, radius: 12, x: 0, y: 5)
+
+                    // Subtle speech-reactive inner ring (monochrome/accent, no neon glow)
+                    Circle()
+                        .strokeBorder(activeAccent.opacity(0.45), lineWidth: 1.5)
+                        .frame(width: 44 + avgLevel * 18, height: 44 + avgLevel * 18)
+                        .animation(.easeOut(duration: 0.08), value: avgLevel)
+
+                    Circle()
+                        .fill(activeAccent.opacity(isDark ? 0.16 : 0.12))
+                        .frame(width: 34 + avgLevel * 12, height: 34 + avgLevel * 12)
+                        .animation(.easeOut(duration: 0.08), value: avgLevel)
+
+                    if busy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .colorScheme(isDark ? .dark : .light)
+                    } else {
+                        VStack(spacing: 2) {
+                            Image(systemName: emblemSymbol)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(activeAccent)
+                            Text(statusSubtitleText)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.secondaryText)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isFinalizing || viewModel.isPolishingAI)
+            .help(viewModel.sessionKind == .notetaker ? "Click to Finish & Save Note" : "Click to Finish & Paste")
+
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.cancelIcon)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        ZStack {
+                            ModernGlassBackground(isDark: isDark, cornerRadius: 12)
+                            palette.surfaceTint
+                        }
+                        .clipShape(Circle())
+                    )
+                    .overlay(Circle().strokeBorder(dockHairlineBorder, lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+            .help("Cancel (Esc)")
+        }
+    }
+
     private var emblemIndicator: some View {
-        let iconColor: Color = (viewModel.sessionKind.isDictation && viewModel.savedBadgeText == nil)
-            ? Color.white
-            : activeAccent
+        let iconColor: Color = activeAccent
         return ZStack {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.black.opacity(isDark ? 0.85 : 0.92))
+                .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
                 .frame(width: 28, height: 28)
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(iconColor.opacity(viewModel.pulseDot ? 0.65 : 0.28), lineWidth: 1.1)
+                        .strokeBorder(dockHairlineBorder, lineWidth: 1)
                 )
-                .shadow(color: iconColor.opacity(viewModel.pulseDot ? 0.25 : 0.08), radius: 5)
 
             Image(systemName: emblemSymbol)
                 .font(.system(size: 12.5, weight: .bold))
@@ -474,21 +740,23 @@ struct OverlayView: View {
 
     private var doneIconColor: Color {
         if viewModel.sessionKind == .notetaker { return Color.white }
-        return isDark ? Color.black : Color.white
+        return userAccentFg
+    }
+
+    private var doneButtonColor: Color {
+        viewModel.sessionKind == .notetaker ? noteAmber : userAccent
     }
 
     private var doneButtonFill: LinearGradient {
         if viewModel.sessionKind == .notetaker {
             return LinearGradient(
-                colors: [noteAmber, Color(red: 0.90, green: 0.48, blue: 0.14)],
+                colors: [noteAmber, noteAmber],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
         }
         return LinearGradient(
-            colors: isDark
-                ? [Color.white, Color(white: 0.88)]
-                : [Color(white: 0.12), Color.black],
+            colors: [userAccent, userAccent],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -528,30 +796,37 @@ struct OverlayView: View {
         return String(format: "%d:%02d", m, s)
     }
 
-    private var spectrumView: some View {
-        let barGradient: [Color] = {
-            if viewModel.sessionKind == .notetaker {
-                return [noteAmber, isDark ? Color.white.opacity(0.92) : noteAmber.opacity(0.8)]
+    private var compactSpectrumView: some View {
+        let barColor = viewModel.sessionKind == .notetaker ? noteAmber : userAccent
+        return HStack(spacing: 2.5) {
+            ForEach(0..<min(7, viewModel.waveformBars.count), id: \.self) { idx in
+                let level = viewModel.waveformBars[idx]
+                Capsule(style: .continuous)
+                    .fill(barColor.opacity(0.9))
+                    .frame(width: 2.5, height: max(4, level * 18))
+                    .animation(.easeOut(duration: 0.08), value: level)
             }
-            return isDark
-                ? [Color.white, Color(white: 0.72)]
-                : [Color(white: 0.10), Color(white: 0.35)]
-        }()
+        }
+        .frame(height: 20)
+    }
+
+    private var spectrumView: some View {
+        let barColor = viewModel.sessionKind == .notetaker ? noteAmber : userAccent
         return HStack(spacing: 3) {
             ForEach(0..<viewModel.waveformBars.count, id: \.self) { idx in
                 let level = viewModel.waveformBars[idx]
                 Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: barGradient,
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .fill(barColor.opacity(0.92))
                     .frame(width: 3, height: max(4, level * 22))
                     .animation(.easeOut(duration: 0.08), value: level)
             }
         }
         .frame(height: 24)
+    }
+}
+
+private enum ModernGlassBackgroundNSWrapperColor {
+    static func orbFill(isDark: Bool) -> Color {
+        isDark ? Color.white.opacity(0.03) : Color.white.opacity(0.25)
     }
 }

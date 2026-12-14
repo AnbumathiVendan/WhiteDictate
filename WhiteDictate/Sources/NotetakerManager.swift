@@ -136,6 +136,18 @@ final class NotetakerManager: ObservableObject {
         }
     }
 
+    @discardableResult
+    func updateNote(_ note: MarkdownNoteItem, markdown: String) -> MarkdownNoteItem? {
+        do {
+            try markdown.write(to: note.url, atomically: true, encoding: .utf8)
+            reloadNotes()
+            return notes.first(where: { $0.url == note.url })
+        } catch {
+            print("[WhiteDictate] Failed to update Markdown note: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     func deleteNote(_ note: MarkdownNoteItem) {
         try? FileManager.default.removeItem(at: note.url)
         if lastSavedNote?.id == note.id {

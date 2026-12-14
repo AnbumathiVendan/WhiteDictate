@@ -2,6 +2,12 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+struct FocusedTextContext {
+    let element: AXUIElement
+    let beforeCursor: String
+    let baselineValue: String?
+}
+
 enum PasteOutcome: Equatable {
     case pasted
     case copiedOnlySettingOff
@@ -14,7 +20,6 @@ enum PasteService {
         kAXTextAreaRole as String,
         kAXComboBoxRole as String,
         "AXSearchField",
-        "AXSecureTextField",
     ]
 
     private static let nonTextControlRoles: Set<String> = [
@@ -50,6 +55,11 @@ enum PasteService {
             if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
                let rawElement = focusedRef {
                 let element = rawElement as! AXUIElement
+                let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
+                let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as String) ?? ""
+                if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+                    return nil
+                }
                 if let axSelected = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
                    !axSelected.isEmpty {
@@ -58,7 +68,7 @@ enum PasteService {
             }
         }
 
-        guard AXIsProcessTrusted() else { return nil }
+        guard !isSecureTextFieldFocused(), AXIsProcessTrusted() else { return nil }
 
         let pasteboard = NSPasteboard.general
         let prevCount = pasteboard.changeCount
@@ -79,7 +89,7 @@ enum PasteService {
 
     static func copyAndOptionallyPaste(
         _ text: String,
-        autoPaste: Bool,
+        deliveryMode: DictationDeliveryMode,
         completion: (@MainActor (PasteOutcome) -> Void)? = nil
     ) {
         guard !text.isEmpty else {
@@ -90,10 +100,15 @@ enum PasteService {
         }
 
         let pasteboard = NSPasteboard.general
+        let savedItems: [[NSPasteboard.PasteboardType: Data]] = (deliveryMode == .pasteOnlyPreserveClipboard)
+            ? snapshotPasteboard(pasteboard)
+            : []
+
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        let expectedChangeCount = pasteboard.changeCount
 
-        guard autoPaste else {
+        if deliveryMode == .copyOnly {
             if let completion {
                 Task { @MainActor in completion(.copiedOnlySettingOff) }
             }
@@ -107,8 +122,55 @@ enum PasteService {
                 return
             }
             simulateCmdV()
+            if deliveryMode == .pasteOnlyPreserveClipboard {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                    if pasteboard.changeCount == expectedChangeCount {
+                        restorePasteboard(pasteboard, items: savedItems)
+                    }
+                }
+            }
             Task { @MainActor in completion?(.pasted) }
         }
+    }
+
+    private static func snapshotPasteboard(_ pasteboard: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+        guard let items = pasteboard.pasteboardItems else { return [] }
+        return items.map { item in
+            var dict: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    dict[type] = data
+                }
+            }
+            return dict
+        }
+    }
+
+    private static func restorePasteboard(_ pasteboard: NSPasteboard, items: [[NSPasteboard.PasteboardType: Data]]) {
+        pasteboard.clearContents()
+        guard !items.isEmpty else { return }
+        let restored: [NSPasteboardItem] = items.map { dict in
+            let item = NSPasteboardItem()
+            for (type, data) in dict {
+                item.setData(data, forType: type)
+            }
+            return item
+        }
+        pasteboard.writeObjects(restored)
+    }
+
+    private static func isSecureTextFieldFocused() -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let rawElement = focusedRef else {
+            return false
+        }
+        let element = rawElement as! AXUIElement
+        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
+        let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as String) ?? ""
+        return role == "AXSecureTextField" || subrole == "AXSecureTextField"
     }
 
     static func isEditableTextFocused() -> Bool {
@@ -131,6 +193,9 @@ enum PasteService {
 
         let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
         let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as String) ?? ""
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+            return false
+        }
 
         if textInputRoles.contains(role) || textInputRoles.contains(subrole) {
             return true
@@ -169,6 +234,112 @@ enum PasteService {
         }
 
         return false
+    }
+
+    static func captureFocusedTextContext(maxPrecedingChars: Int = 260) -> FocusedTextContext? {
+        guard AXIsProcessTrusted() else { return nil }
+        let systemWide = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let rawElement = focusedRef else {
+            return nil
+        }
+        let element = rawElement as! AXUIElement
+
+        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
+        let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as String) ?? ""
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+            return nil
+        }
+
+        let value = copyStringAttribute(element, attribute: kAXValueAttribute as String)
+        var beforeCursor = ""
+
+        if let value, !value.isEmpty {
+            var rangeRef: CFTypeRef?
+            var cfRange = CFRange(location: value.utf16.count, length: 0)
+            if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+               let axVal = rangeRef,
+               CFGetTypeID(axVal) == AXValueGetTypeID() {
+                _ = AXValueGetValue(axVal as! AXValue, .cfRange, &cfRange)
+            }
+
+            let utf16 = value.utf16
+            let loc = max(0, min(cfRange.location, utf16.count))
+            let startOffset = max(0, loc - maxPrecedingChars)
+            if loc > startOffset,
+               let startIdx = utf16.index(utf16.startIndex, offsetBy: startOffset, limitedBy: utf16.endIndex),
+               let endIdx = utf16.index(utf16.startIndex, offsetBy: loc, limitedBy: utf16.endIndex),
+               let swiftStart = String.Index(startIdx, within: value),
+               let swiftEnd = String.Index(endIdx, within: value) {
+                var slice = String(value[swiftStart..<swiftEnd])
+                // Trim leading partial word if sliced mid-word
+                if startOffset > 0, let firstSpace = slice.firstIndex(where: { $0.isWhitespace }) {
+                    slice = String(slice[slice.index(after: firstSpace)...])
+                }
+                beforeCursor = slice.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        return FocusedTextContext(element: element, beforeCursor: beforeCursor, baselineValue: value)
+    }
+
+    static func readTextValue(from element: AXUIElement) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
+        let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as String) ?? ""
+        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+            return nil
+        }
+        return copyStringAttribute(element, attribute: kAXValueAttribute as String)
+    }
+
+    /// Detects if the user manually corrected/introduced a single proper noun, acronym, or custom spelling.
+    static func extractCustomWordCandidate(baseline: String, current: String, existingWords: [String]) -> String? {
+        guard baseline != current else { return nil }
+        let existingLower = Set(existingWords.map { $0.lowercased() })
+
+        func tokenize(_ s: String) -> [String] {
+            var result: [String] = []
+            var currentWord = ""
+            for ch in s {
+                if ch.isLetter || ch.isNumber || ch == "'" || ch == "-" {
+                    currentWord.append(ch)
+                } else if !currentWord.isEmpty {
+                    result.append(currentWord)
+                    currentWord = ""
+                }
+            }
+            if !currentWord.isEmpty {
+                result.append(currentWord)
+            }
+            return result
+        }
+
+        let oldSet = Set(tokenize(baseline))
+        let newTokens = tokenize(current)
+        let candidates = newTokens.filter { !oldSet.contains($0) }
+
+        // Only suggest when the edit introduced 1-2 new words (avoid bulk paste/typing sessions)
+        guard !candidates.isEmpty, candidates.count <= 2 else { return nil }
+
+        for token in candidates {
+            let trimmed = token.trimmingCharacters(in: CharacterSet(charactersIn: "'-"))
+            guard trimmed.count >= 3, trimmed.count <= 32 else { continue }
+            guard !existingLower.contains(trimmed.lowercased()) else { continue }
+            guard trimmed.contains(where: \.isLetter) else { continue }
+
+            let firstIsUpper = trimmed.first?.isUppercase == true
+            let hasInternalUpper = trimmed.dropFirst().contains(where: \.isUppercase)
+            let isAllCaps = trimmed.filter(\.isLetter).allSatisfy(\.isUppercase) && trimmed.filter(\.isLetter).count >= 2
+            let hasDigitOrHyphen = trimmed.contains(where: \.isNumber) || trimmed.contains("-")
+            let spellMiss = NSSpellChecker.shared.checkSpelling(of: trimmed, startingAt: 0).location != NSNotFound
+
+            if firstIsUpper || hasInternalUpper || isAllCaps || hasDigitOrHyphen || spellMiss {
+                return trimmed
+            }
+        }
+        return nil
     }
 
     private static func copyStringAttribute(_ element: AXUIElement, attribute: String) -> String? {

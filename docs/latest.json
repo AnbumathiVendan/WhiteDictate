@@ -1,13 +1,13 @@
 {
-  "tag_name": "v1.1.2",
-  "version": "1.1.2",
-  "name": "WhiteDictate v1.1.2",
-  "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v1.1.2",
-  "dmg_name": "WhiteDictate-1.1.2-macOS-arm64.dmg",
-  "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.2/WhiteDictate-1.1.2-macOS-arm64.dmg",
-  "dmg_size": 6487563,
-  "zip_name": "WhiteDictate-1.1.2-macOS-arm64.zip",
-  "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v1.1.2/WhiteDictate-1.1.2-macOS-arm64.zip",
-  "zip_size": 5612741,
-  "body": "Automated macOS Apple Silicon release built via GitHub Actions."
+  "tag_name": "v2.0.0",
+  "version": "2.0.0",
+  "name": "WhiteDictate v2.0.0",
+  "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.0.0",
+  "dmg_name": "WhiteDictate-2.0.0-macOS-arm64.dmg",
+  "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.0.0/WhiteDictate-2.0.0-macOS-arm64.dmg",
+  "dmg_size": 6486901,
+  "zip_name": "WhiteDictate-2.0.0-macOS-arm64.zip",
+  "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.0.0/WhiteDictate-2.0.0-macOS-arm64.zip",
+  "zip_size": 5611671,
+  "body": "WhiteDictate v2.0.0\n\nWhat's New since v1.1.2:\n• Smart App Profiles: automatically switch Normal Dictation, AI Dictation, or Custom Styles per Mac app\n• Voice Translation Mode: dictate in any spoken language and output clean English (Whisper locally or AI) or any target language\n• Card, Pill & Siri Sphere Popup Styles + Custom Accent Colors\n• Expanded AI Providers & Backup Keys: Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral, DeepSeek, Apple Intelligence, and Ollama with 429 cooldown failover\n• Apple Built-in Speech (zero model download) + Multilingual Language Presets\n• Dictionary (Auto-Learned Custom Words + Voice Snippets) & AI Paragraph Context\n• Editable Markdown Notetaker Preview, .json Backup Export/Import (API keys excluded), WPM & Time Saved Stats, Global Settings Search, and 6-Step Welcome Guide with Privacy Policy & Shortcut Test Box"
 }

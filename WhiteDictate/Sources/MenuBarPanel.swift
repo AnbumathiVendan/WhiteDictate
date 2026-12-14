@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor
 final class MenuBarPanelController: NSObject, NSMenuDelegate {
+    private static let panelWidth: CGFloat = 436
+
     private let menu = NSMenu()
     private let menuItem = NSMenuItem()
     private var hostingView: NSHostingView<MenuBarContentView>?
@@ -10,6 +12,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
     private let settingsStore: SettingsStore
     private let historyStore: HistoryStore
     private let hotkeyManager: HotkeyManager
+    private let modelManager: ModelManager
     private let coordinator: DictationCoordinator
     private let updateManager: UpdateManager
     private let onOpenSettings: (Int) -> Void
@@ -19,6 +22,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         settingsStore: SettingsStore,
         historyStore: HistoryStore,
         hotkeyManager: HotkeyManager,
+        modelManager: ModelManager,
         coordinator: DictationCoordinator,
         updateManager: UpdateManager,
         onOpenSettings: @escaping (Int) -> Void,
@@ -27,6 +31,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         self.settingsStore = settingsStore
         self.historyStore = historyStore
         self.hotkeyManager = hotkeyManager
+        self.modelManager = modelManager
         self.coordinator = coordinator
         self.updateManager = updateManager
         self.onOpenSettings = onOpenSettings
@@ -57,6 +62,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
             settingsStore: settingsStore,
             historyStore: historyStore,
             hotkeyManager: hotkeyManager,
+            modelManager: modelManager,
             coordinator: coordinator,
             updateManager: updateManager,
             onDictate: { [weak self] in
@@ -84,7 +90,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
             }
         )
         let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = NSRect(x: 0, y: 0, width: 392, height: 280)
+        hosting.frame = NSRect(x: 0, y: 0, width: Self.panelWidth, height: 280)
         self.hostingView = hosting
         self.menuItem.view = hosting
         self.menuItem.isEnabled = true
@@ -92,7 +98,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
 
     private func updateMenuViewSize(_ size: CGSize) {
         guard size.width > 10, size.height > 10, let hostingView else { return }
-        let target = NSSize(width: 392, height: ceil(size.height))
+        let target = NSSize(width: Self.panelWidth, height: ceil(size.height))
         if hostingView.frame.size != target {
             hostingView.frame = NSRect(origin: .zero, size: target)
             menu.update()
@@ -104,7 +110,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         updateAppearance()
         if let hostingView {
             let fitting = hostingView.fittingSize
-            let target = NSSize(width: 392, height: max(180, ceil(fitting.height)))
+            let target = NSSize(width: Self.panelWidth, height: max(180, ceil(fitting.height)))
             hostingView.frame = NSRect(origin: .zero, size: target)
         }
     }

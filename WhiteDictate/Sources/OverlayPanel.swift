@@ -18,6 +18,8 @@ final class OverlayPanelController {
     private var onStop: () -> Void
     private var onSaveNote: () -> Void
     private var onDeleteNote: () -> Void
+    private var onAcceptSuggestedWord: (String) -> Void
+    private var onDismissSuggestedWord: () -> Void
 
     init(
         viewModel: OverlayViewModel,
@@ -25,7 +27,9 @@ final class OverlayPanelController {
         onCancel: @escaping () -> Void,
         onStop: @escaping () -> Void,
         onSaveNote: @escaping () -> Void,
-        onDeleteNote: @escaping () -> Void
+        onDeleteNote: @escaping () -> Void,
+        onAcceptSuggestedWord: @escaping (String) -> Void,
+        onDismissSuggestedWord: @escaping () -> Void
     ) {
         self.viewModel = viewModel
         self.settingsStore = settingsStore
@@ -33,6 +37,8 @@ final class OverlayPanelController {
         self.onStop = onStop
         self.onSaveNote = onSaveNote
         self.onDeleteNote = onDeleteNote
+        self.onAcceptSuggestedWord = onAcceptSuggestedWord
+        self.onDismissSuggestedWord = onDismissSuggestedWord
     }
 
     func show() {
@@ -99,6 +105,8 @@ final class OverlayPanelController {
             onStop: { [weak self] in self?.onStop() },
             onSaveNote: { [weak self] in self?.onSaveNote() },
             onDeleteNote: { [weak self] in self?.onDeleteNote() },
+            onAcceptSuggestedWord: { [weak self] word in self?.onAcceptSuggestedWord(word) },
+            onDismissSuggestedWord: { [weak self] in self?.onDismissSuggestedWord() },
             onSizeChanged: { [weak self] size in
                 self?.handleSizeChanged(size)
             }

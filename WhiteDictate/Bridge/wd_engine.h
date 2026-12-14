@@ -31,11 +31,14 @@ wd_engine_t * wd_engine_create(const char * model_path,
                                int          err_buf_len);
 
 /// Opens a session optionally sharing/retaining a process-wide cached `transcribe_model`.
+/// `language` can be NULL / "" / "auto" for auto-detection on multilingual models, or an ISO code like "en".
 wd_engine_t * wd_engine_create_cached(const char * model_path,
                                       int32_t      left_ms,
                                       int32_t      chunk_ms,
                                       int32_t      right_ms,
                                       bool         cache_model,
+                                      const char * language,
+                                      bool         translate_to_english,
                                       char *       err_buf,
                                       int          err_buf_len);
 
@@ -61,6 +64,8 @@ int wd_offline_run(wd_engine_t *        engine,
                    int                  n_samples,
                    const char * const * vocabulary,
                    int32_t              n_vocabulary,
+                   const char *         language,
+                   bool                 translate_to_english,
                    char **              out_text,
                    char *               err_buf,
                    int                  err_buf_len);

@@ -1,95 +1,154 @@
 import Carbon.HIToolbox
 import SwiftUI
 
+enum MonochromeLogoShape {
+    case circle
+    case diamond
+    case capsule
+    case hexagon
+}
+
 struct FeatureCardItem: Identifiable {
     let id: String
     let icon: String
+    let shape: MonochromeLogoShape
     let title: String
     let description: String
     let example: String?
 
     static let aiCapabilities: [FeatureCardItem] = [
         FeatureCardItem(
-            id: "grammar",
+            id: "grammar_clarity",
             icon: "textformat.abc",
-            title: "Grammar & Punctuation",
-            description: "Automatically fixes capitalization, punctuation, and speech-to-text typos without altering your meaning.",
-            example: "\"check my ape key\" → \"Check my API key.\""
-        ),
-        FeatureCardItem(
-            id: "rewrite",
-            icon: "wand.and.stars",
-            title: "Clarity & Rewriting",
-            description: "Removes filler words, stumbles, and mid-sentence self-corrections for crisp, readable sentences.",
+            shape: .circle,
+            title: "Grammar & Clarity",
+            description: "Fixes capitalization, punctuation, fillers, and self-corrections cleanly while preserving your exact meaning.",
             example: "\"meet at 3 actually 4\" → \"Meet at 4.\""
         ),
         FeatureCardItem(
-            id: "emails",
+            id: "emails_lists",
             icon: "envelope.fill",
-            title: "Professional Emails",
-            description: "Recognizes spoken emails and adds clean greeting spacing, paragraphs, and a structured sign-off.",
-            example: "\"Hey Alex... Thanks Anbu\" → Formatted email"
-        ),
-        FeatureCardItem(
-            id: "lists",
-            icon: "list.bullet.rectangle.portrait",
-            title: "Organized Lists",
-            description: "Turns spoken enumerations, steps, or action items into clean numbered lists or bullet points.",
+            shape: .diamond,
+            title: "Emails & Smart Lists",
+            description: "Detects spoken emails and enumerations, formatting greetings, paragraphs, emojis, and numbered lists.",
             example: "\"First A, second B\" → 1. A  2. B"
-        ),
-        FeatureCardItem(
-            id: "notes",
-            icon: "doc.text.fill",
-            title: "Structured Notes",
-            description: "Formats longer spoken thoughts and voice notes into clean Markdown sections, bullets, and emojis.",
-            example: "\"smiley emoji\" → 😊 + ## Key Points"
         ),
         FeatureCardItem(
             id: "prompt",
             icon: "terminal.fill",
+            shape: .capsule,
             title: "Prompt Engineering",
-            description: "Say \"prompt it\" at the end to reshape rough ideas into a clear, copy-ready prompt for any AI.",
+            description: "Say \"prompt it\" at the end to reshape rough spoken ideas into a clear, copy-ready prompt for any AI.",
             example: "\"...make it a prompt\" → Goal + Rules"
+        ),
+        FeatureCardItem(
+            id: "context_styles",
+            icon: "wand.and.stars",
+            shape: .hexagon,
+            title: "App-Aware & Styles",
+            description: "Adapts tone automatically for Mail, Slack, or Code Editors, plus ⌥1/2/3 shortcuts for custom formatting.",
+            example: "Mail • Slack • VS Code • Notes"
         )
     ]
 
     static let notetakerCapabilities: [FeatureCardItem] = [
         FeatureCardItem(
-            id: "capture",
+            id: "capture_md",
             icon: "mic.fill",
-            title: "Instant Voice Capture",
-            description: "Start a dedicated voice note from any app with your Notetaker hotkey while Parakeet transcribes live.",
+            shape: .circle,
+            title: "Instant Voice-to-Markdown",
+            description: "Capture notes from anywhere with your Notetaker hotkey and structure them with AI headings and bullets.",
             example: "Default shortcut: ⌥N"
         ),
         FeatureCardItem(
             id: "modes",
             icon: "hand.tap.fill",
-            title: "Hold, Tap, or Smart Toggle",
-            description: "Choose push-to-talk Hold, Tap-to-Toggle, or Smart Toggle that adapts automatically.",
-            example: "Configurable in Notetaker settings"
-        ),
-        FeatureCardItem(
-            id: "ai_md",
-            icon: "sparkles",
-            title: "AI Markdown Formatting",
-            description: "Structures rambling thoughts into a crisp Markdown title, summary, and bulleted notes.",
-            example: "Saves clean .md files"
-        ),
-        FeatureCardItem(
-            id: "local_folder",
-            icon: "folder.fill",
-            title: "Your Local Notes Folder",
-            description: "Store Markdown notes directly inside your Obsidian vault, iCloud folder, or any local directory.",
-            example: "100% local files on disk"
+            shape: .diamond,
+            title: "Hold, Tap & Smart Toggle",
+            description: "Hold for quick thoughts, tap to toggle longer recordings, or let Smart Toggle adapt automatically.",
+            example: "Configurable trigger timing"
         ),
         FeatureCardItem(
             id: "preview_edit",
             icon: "square.and.pencil",
-            title: "Review, Edit & Delete",
-            description: "Preview your processed note right inside the popup—edit text, Save to .md, or Delete safely.",
-            example: "Confirmation guard before discard"
+            shape: .capsule,
+            title: "Markdown Preview & Edit",
+            description: "Review rendered Obsidian-style headings right inside the popup, edit inline, save .md, or discard safely.",
+            example: "Live ### heading preview + Edit"
+        ),
+        FeatureCardItem(
+            id: "local_folder",
+            icon: "folder.fill",
+            shape: .hexagon,
+            title: "Your Local Notes Vault",
+            description: "Save directly into your Obsidian vault, iCloud folder, or any local directory—100% under your control.",
+            example: "Plain .md files on disk"
         )
     ]
+}
+
+struct MonochromeBadgeShape: View {
+    let shape: MonochromeLogoShape
+    let icon: String
+    let isDark: Bool
+    var size: CGFloat = 32
+
+    private var badgeFill: Color {
+        isDark ? Color.white : Color(white: 0.10)
+    }
+
+    private var iconColor: Color {
+        isDark ? Color.black : Color.white
+    }
+
+    var body: some View {
+        ZStack {
+            switch shape {
+            case .circle:
+                Circle()
+                    .fill(badgeFill)
+                    .frame(width: size, height: size)
+            case .diamond:
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(badgeFill)
+                    .frame(width: size * 0.84, height: size * 0.84)
+                    .rotationEffect(.degrees(45))
+            case .capsule:
+                Capsule(style: .continuous)
+                    .fill(badgeFill)
+                    .frame(width: size * 1.12, height: size * 0.84)
+            case .hexagon:
+                HexagonPolygon()
+                    .fill(badgeFill)
+                    .frame(width: size, height: size)
+            }
+
+            Image(systemName: icon)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(iconColor)
+        }
+        .frame(width: max(size, size * 1.12), height: size)
+    }
+}
+
+private struct HexagonPolygon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let cx = rect.midX
+        let cy = rect.midY
+        let r = min(rect.width, rect.height) / 2.0
+        var path = Path()
+        for i in 0..<6 {
+            let angle = CGFloat(i) * (.pi / 3.0) - (.pi / 6.0)
+            let pt = CGPoint(x: cx + r * cos(angle), y: cy + r * sin(angle))
+            if i == 0 {
+                path.move(to: pt)
+            } else {
+                path.addLine(to: pt)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
 }
 
 struct MonochromeFeatureGrid: View {
@@ -98,11 +157,11 @@ struct MonochromeFeatureGrid: View {
     var columnsCount: Int = 2
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, columnsCount))
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: max(1, columnsCount))
     }
 
     var body: some View {
-        LazyVGrid(columns: columns, spacing: 10) {
+        LazyVGrid(columns: columns, spacing: 12) {
             ForEach(items) { item in
                 MonochromeFeatureCard(item: item, isDark: isDark)
             }
@@ -131,36 +190,29 @@ struct MonochromeFeatureCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isDark ? Color.white : Color(white: 0.10))
-                        .frame(width: 28, height: 28)
-                    Image(systemName: item.icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isDark ? Color.black : Color.white)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                MonochromeBadgeShape(shape: item.shape, icon: item.icon, isDark: isDark, size: 32)
 
                 Text(item.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(primaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(item.description)
-                .font(.system(size: 11.5))
+                .font(.system(size: 12))
                 .foregroundStyle(secondaryText)
-                .lineSpacing(2)
+                .lineSpacing(2.5)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let example = item.example, !example.isEmpty {
                 Text(example)
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(isDark ? Color.white.opacity(0.78) : Color(white: 0.16))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -170,7 +222,7 @@ struct MonochromeFeatureCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
+        .padding(15)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -224,11 +276,11 @@ struct ShortcutCaptureRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(primaryText)
                     Text(subtitle)
                         .font(.system(size: 11.5))
@@ -249,16 +301,17 @@ struct ShortcutCaptureRow: View {
                                 modifiers: currentShortcut.modifiers
                             )
                     )
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(isCapturing ? activeTint : primaryText)
-                    .padding(.horizontal, 12)
+                    .frame(minWidth: 112, minHeight: 24)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(isCapturing ? activeTint.opacity(isDark ? 0.18 : 0.12) : cardFill)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(isCapturing ? activeTint : cardBorder, lineWidth: isCapturing ? 1.2 : 1)
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(isCapturing ? activeTint : cardBorder, lineWidth: isCapturing ? 1.4 : 1.1)
                             )
                     )
                 }
@@ -270,8 +323,9 @@ struct ShortcutCaptureRow: View {
                     _ = settingsStore.resetShortcut(for: target)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
             }
+            .padding(.vertical, 2)
 
             if settingsStore.shortcutConflictTarget == target,
                let conflictMsg = settingsStore.shortcutConflictMessage {

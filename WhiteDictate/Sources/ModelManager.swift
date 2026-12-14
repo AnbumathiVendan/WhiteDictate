@@ -9,6 +9,8 @@ struct DictationModelInfo: Identifiable, Hashable {
     let speedPercent: Int
     let accuracyPercent: Int
     let isRecommended: Bool
+    let isMultilingual: Bool
+    let languageSummary: String
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
@@ -23,7 +25,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 731_357_568,
             speedPercent: 98,
             accuracyPercent: 96,
-            isRecommended: true
+            isRecommended: true,
+            isMultilingual: false,
+            languageSummary: "English"
         ),
         DictationModelInfo(
             id: "nemotron-labs-unified-asr-0.6b",
@@ -33,7 +37,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 740_361_088,
             speedPercent: 94,
             accuracyPercent: 95,
-            isRecommended: false
+            isRecommended: false,
+            isMultilingual: false,
+            languageSummary: "English"
         ),
         DictationModelInfo(
             id: "parakeet-tdt-0.6b-v3",
@@ -43,7 +49,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 739_508_576,
             speedPercent: 96,
             accuracyPercent: 95,
-            isRecommended: false
+            isRecommended: false,
+            isMultilingual: true,
+            languageSummary: "25 Languages"
         ),
         DictationModelInfo(
             id: "moonshine-streaming-small",
@@ -53,7 +61,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 198_506_848,
             speedPercent: 84,
             accuracyPercent: 91,
-            isRecommended: false
+            isRecommended: false,
+            isMultilingual: false,
+            languageSummary: "English"
         ),
         DictationModelInfo(
             id: "moonshine-streaming-medium",
@@ -63,7 +73,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 295_793_568,
             speedPercent: 78,
             accuracyPercent: 92,
-            isRecommended: false
+            isRecommended: false,
+            isMultilingual: false,
+            languageSummary: "English"
         ),
         DictationModelInfo(
             id: "whisper-large-v3-turbo",
@@ -73,7 +85,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 886_381_728,
             speedPercent: 76,
             accuracyPercent: 96,
-            isRecommended: false
+            isRecommended: false,
+            isMultilingual: true,
+            languageSummary: "99+ Languages"
         ),
         DictationModelInfo(
             id: "cohere-transcribe-2.0-nano",
@@ -83,7 +97,9 @@ struct DictationModelInfo: Identifiable, Hashable {
             sizeBytes: 527_797_280,
             speedPercent: 70,
             accuracyPercent: 98,
-            isRecommended: false
+            isRecommended: false,
+            isMultilingual: true,
+            languageSummary: "Multilingual"
         ),
     ]
 }
@@ -110,9 +126,38 @@ struct ModelDownloadProgress {
 
 @MainActor
 final class ModelManager: NSObject, ObservableObject {
+    nonisolated static let appleSpeechModelToken = "apple-macos-speech"
+
     @Published private(set) var activeDownloads: [String: ModelDownloadProgress] = [:]
     @Published var lastError: String?
     @Published private(set) var diskRefreshTick = 0
+
+    static func isModelPathValidOrAppleSpeech(_ path: String) -> Bool {
+        if path == appleSpeechModelToken { return true }
+        return !path.isEmpty && FileManager.default.fileExists(atPath: path)
+    }
+
+    var isAppleSpeechActive: Bool {
+        settingsStore.settings.modelPath == Self.appleSpeechModelToken
+    }
+
+    func activateAppleSpeech() {
+        settingsStore.settings.modelPath = Self.appleSpeechModelToken
+        diskRefreshTick += 1
+    }
+
+    var isActiveModelMultilingual: Bool {
+        if isAppleSpeechActive { return true }
+        let activePath = settingsStore.settings.modelPath
+        guard !activePath.isEmpty, FileManager.default.fileExists(atPath: activePath) else {
+            return false
+        }
+        let filename = URL(fileURLWithPath: activePath).lastPathComponent
+        if let match = DictationModelInfo.catalog.first(where: { $0.filename == filename }) {
+            return match.isMultilingual
+        }
+        return true
+    }
 
     let modelsDir: URL
     private let settingsStore: SettingsStore
@@ -125,6 +170,7 @@ final class ModelManager: NSObject, ObservableObject {
         self.modelsDir = SettingsStore.appSupportURL.appendingPathComponent("models", isDirectory: true)
         super.init()
         try? FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: modelsDir.path)
 
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = true
@@ -187,6 +233,9 @@ final class ModelManager: NSObject, ObservableObject {
     }
 
     var activeModelDisplayName: String {
+        if isAppleSpeechActive {
+            return "Apple Built-in Speech"
+        }
         let activePath = settingsStore.settings.modelPath
         guard !activePath.isEmpty, FileManager.default.fileExists(atPath: activePath) else {
             return "No model installed"
@@ -200,13 +249,16 @@ final class ModelManager: NSObject, ObservableObject {
 
     var activeModelRevealTarget: URL {
         let activePath = settingsStore.settings.modelPath
-        if !activePath.isEmpty, FileManager.default.fileExists(atPath: activePath) {
+        if activePath != Self.appleSpeechModelToken,
+           !activePath.isEmpty,
+           FileManager.default.fileExists(atPath: activePath) {
             return URL(fileURLWithPath: activePath)
         }
         return modelsDir
     }
 
     var isCustomModelActive: Bool {
+        if isAppleSpeechActive { return false }
         let activePath = settingsStore.settings.modelPath
         guard !activePath.isEmpty, FileManager.default.fileExists(atPath: activePath) else {
             return false
@@ -255,8 +307,8 @@ final class ModelManager: NSObject, ObservableObject {
     func downloadCustomURL(_ urlString: String) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
-              url.scheme?.lowercased().hasPrefix("http") == true else {
-            lastError = "Enter a valid http(s) URL to a .gguf model file."
+              url.scheme?.lowercased() == "https" else {
+            lastError = "Custom model downloads must use HTTPS for security."
             return
         }
         let customID = "custom-url"

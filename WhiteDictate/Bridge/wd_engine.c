@@ -213,11 +213,38 @@ static wd_engine_t * wd_open_internal(const char * model_path,
     return eng;
 }
 
+static const char * wd_resolve_language(const struct transcribe_capabilities * caps,
+                                        const char *                           requested_lang) {
+    if (!caps) {
+        return "en";
+    }
+    if (caps->n_languages <= 1 && !caps->supports_language_detect) {
+        return (caps->n_languages == 1 && caps->languages && caps->languages[0]) ? caps->languages[0] : "en";
+    }
+    bool is_auto = (requested_lang == NULL || requested_lang[0] == '\0' || strcmp(requested_lang, "auto") == 0);
+    if (!is_auto) {
+        if (caps->n_languages <= 0 || !caps->languages) {
+            return requested_lang;
+        }
+        for (int i = 0; i < caps->n_languages; i++) {
+            if (caps->languages[i] && strcmp(caps->languages[i], requested_lang) == 0) {
+                return requested_lang;
+            }
+        }
+    }
+    if (caps->supports_language_detect) {
+        return NULL;
+    }
+    return (caps->n_languages > 0 && caps->languages && caps->languages[0]) ? caps->languages[0] : "en";
+}
+
 wd_engine_t * wd_engine_create_cached(const char * model_path,
                                       int32_t      left_ms,
                                       int32_t      chunk_ms,
                                       int32_t      right_ms,
                                       bool         cache_model,
+                                      const char * language,
+                                      bool         translate_to_english,
                                       char *       err_buf,
                                       int          err_buf_len) {
     wd_engine_t * eng = wd_open_internal(model_path, cache_model, err_buf, err_buf_len);
@@ -235,9 +262,14 @@ wd_engine_t * wd_engine_create_cached(const char * model_path,
 
     struct transcribe_run_params run_params;
     transcribe_run_params_init(&run_params);
-    run_params.task       = TRANSCRIBE_TASK_TRANSCRIBE;
+    if (translate_to_english && caps.supports_translate) {
+        run_params.task            = TRANSCRIBE_TASK_TRANSLATE;
+        run_params.target_language = "en";
+    } else {
+        run_params.task = TRANSCRIBE_TASK_TRANSCRIBE;
+    }
     run_params.timestamps = TRANSCRIBE_TIMESTAMPS_NONE;
-    run_params.language   = "en";
+    run_params.language   = wd_resolve_language(&caps, language);
 
     struct transcribe_stream_params stream_params;
     transcribe_stream_params_init(&stream_params);
@@ -274,7 +306,7 @@ wd_engine_t * wd_engine_create(const char * model_path,
                                int32_t      right_ms,
                                char *       err_buf,
                                int          err_buf_len) {
-    return wd_engine_create_cached(model_path, left_ms, chunk_ms, right_ms, false, err_buf, err_buf_len);
+    return wd_engine_create_cached(model_path, left_ms, chunk_ms, right_ms, false, "en", false, err_buf, err_buf_len);
 }
 
 bool wd_engine_is_streaming(const wd_engine_t * engine) {
@@ -290,6 +322,8 @@ int wd_offline_run(wd_engine_t *        engine,
                    int                  n_samples,
                    const char * const * vocabulary,
                    int32_t              n_vocabulary,
+                   const char *         language,
+                   bool                 translate_to_english,
                    char **              out_text,
                    char *               err_buf,
                    int          err_buf_len) {
@@ -303,11 +337,21 @@ int wd_offline_run(wd_engine_t *        engine,
         *out_text = NULL;
     }
 
+    const struct transcribe_model * model = transcribe_get_model(engine->session);
+    struct transcribe_capabilities caps;
+    transcribe_capabilities_init(&caps);
+    bool got_caps = (model != NULL && transcribe_model_get_capabilities(model, &caps) == TRANSCRIBE_OK);
+
     struct transcribe_run_params run_params;
     transcribe_run_params_init(&run_params);
-    run_params.task       = TRANSCRIBE_TASK_TRANSCRIBE;
+    if (translate_to_english && got_caps && caps.supports_translate) {
+        run_params.task            = TRANSCRIBE_TASK_TRANSLATE;
+        run_params.target_language = "en";
+    } else {
+        run_params.task = TRANSCRIBE_TASK_TRANSCRIBE;
+    }
     run_params.timestamps = TRANSCRIBE_TIMESTAMPS_NONE;
-    run_params.language   = "en";
+    run_params.language   = got_caps ? wd_resolve_language(&caps, language) : "en";
     if (vocabulary != NULL && n_vocabulary > 0) {
         run_params.vocabulary   = vocabulary;
         run_params.n_vocabulary = n_vocabulary;

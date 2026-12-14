@@ -30,7 +30,9 @@ struct MainAppWindowView: View {
     @ObservedObject var navigation: AppWindowNavigation
     @Environment(\.colorScheme) private var systemColorScheme
 
-    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
+    private var accentBlue: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
 
     private var isDark: Bool {
         ThemePalette.resolveIsDark(theme: settingsStore.settings.theme, systemColorScheme: systemColorScheme)
@@ -142,6 +144,14 @@ final class SettingsWindowLocalState: ObservableObject {
     @Published var historyAIError: String?
     @Published var showPruneConfirmAlert = false
     @Published var customURLText = ""
+    @Published var settingsSearchQuery = ""
+    @Published var selectedSearchIndex: Int = 0
+    @Published var pendingScrollAnchor: String?
+    @Published var highlightedAnchor: String?
+    @Published var showPrivacySheet: Bool = false
+    @Published var showClearAllDataAlert: Bool = false
+    @Published var backupStatusMessage: String?
+    @Published var backupStatusIsError: Bool = false
     let audioHelper = HistoryAudioPlayer()
     let aiState = AITabLocalState()
     let customStylesState = CustomStylesLocalState()
@@ -297,6 +307,62 @@ private struct GitHubMarkIcon: View {
     }
 }
 
+struct SettingSearchItem: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let tab: Int
+    let tabName: String
+    let icon: String
+    let keywords: String
+
+    static let allItems: [SettingSearchItem] = [
+        SettingSearchItem(id: "theme", title: "App Theme", subtitle: "System, Light, or Dark appearance", tab: 0, tabName: "General", icon: "paintbrush.fill", keywords: "dark light system appearance theme"),
+        SettingSearchItem(id: "accent_color", title: "Accent Color Palette", subtitle: "Choose White, Blue, Cyan, Red, Yellow, or custom color", tab: 0, tabName: "General", icon: "paintpalette.fill", keywords: "accent color palette white red yellow cyan green purple orange custom"),
+        SettingSearchItem(id: "popup_style", title: "Dictation Popup Style", subtitle: "Classic Card, Compact Pill, or Siri Sphere floating orb", tab: 0, tabName: "General", icon: "rectangle.compress.vertical", keywords: "popup style card pill circle sphere siri overlay floating"),
+        SettingSearchItem(id: "compact_sidebar", title: "Compact Sidebar", subtitle: "Minimize left navigation rail to icons", tab: 0, tabName: "General", icon: "sidebar.left", keywords: "sidebar minimize collapse compact rail"),
+        SettingSearchItem(id: "dictation_shortcut", title: "Normal Dictation Shortcut", subtitle: "Global hotkey for raw dictation (default ⌥Q)", tab: 0, tabName: "General", icon: "keyboard", keywords: "hotkey shortcut dictate option q hyper"),
+        SettingSearchItem(id: "paste_last_shortcut", title: "Paste Last Transcript Shortcut", subtitle: "Paste most recent app transcript directly (default ⇧⌥V)", tab: 0, tabName: "General", icon: "doc.on.clipboard", keywords: "paste last transcript hotkey shortcut recent"),
+        SettingSearchItem(id: "activation_mode", title: "Dictation Activation Mode", subtitle: "Hold, Tap to Toggle, or Smart Toggle & threshold", tab: 0, tabName: "General", icon: "hand.tap", keywords: "hold toggle smart threshold tap activation"),
+        SettingSearchItem(id: "active_model", title: "Active Model & Unload Timer", subtitle: "Manage RAM unload timing & active speech model", tab: 0, tabName: "General", icon: "cpu", keywords: "unload ram memory keep alive model whisper parakeet apple speech"),
+        SettingSearchItem(id: "dictation_language", title: "Dictation Language", subtitle: "Auto-Detect or select language for multilingual models", tab: 0, tabName: "General", icon: "globe", keywords: "language multilingual auto english spanish french german hindi tamil chinese japanese"),
+        SettingSearchItem(id: "translation_language", title: "Voice Translation Output", subtitle: "Speak in one language and automatically output English or another target language", tab: 0, tabName: "General", icon: "character.bubble", keywords: "translate translation output english spanish hindi tamil french german"),
+        SettingSearchItem(id: "microphone", title: "Microphone Input Device", subtitle: "Choose System Default or an external mic", tab: 0, tabName: "General", icon: "mic", keywords: "microphone input audio device default"),
+        SettingSearchItem(id: "delivery_mode", title: "After Dictation Delivery Mode", subtitle: "Paste Only (Keep Clipboard), Copy Only, or Paste & Copy", tab: 0, tabName: "General", icon: "doc.on.doc", keywords: "paste clipboard copy preserve delivery output"),
+        SettingSearchItem(id: "fillers", title: "Remove Filler Words", subtitle: "Strip um, uh, er automatically", tab: 0, tabName: "General", icon: "text.badge.minus", keywords: "filler um uh remove cleanup"),
+        SettingSearchItem(id: "mute_audio", title: "Mute System Audio While Dictating", subtitle: "Silence playback during recording and unmute after", tab: 0, tabName: "General", icon: "speaker.slash", keywords: "mute silence media playback audio music"),
+        SettingSearchItem(id: "sound_cues", title: "Recording Sound Cues", subtitle: "Play subtle chimes on start and stop", tab: 0, tabName: "General", icon: "bell", keywords: "sound chime tink pop cue"),
+        SettingSearchItem(id: "launch_login", title: "Launch at Login", subtitle: "Start WhiteDictate automatically on sign-in", tab: 0, tabName: "General", icon: "power", keywords: "startup login autostart launch"),
+        SettingSearchItem(id: "recordings_storage", title: "WAV Recordings & Keep Last 5", subtitle: "Save audio clips, reveal folder, or prune older recordings", tab: 0, tabName: "General", icon: "waveform.path", keywords: "wav recordings clear delete folder 5"),
+        SettingSearchItem(id: "welcome_guide", title: "Welcome Setup Guide", subtitle: "Reopen onboarding walkthrough", tab: 0, tabName: "General", icon: "hand.wave", keywords: "welcome onboarding setup guide"),
+        SettingSearchItem(id: "backup_restore", title: "Export & Import Backup", subtitle: "Back up or restore Custom Words, Snippets, Styles & settings (.json)", tab: 0, tabName: "General", icon: "externaldrive.badge.checkmark", keywords: "backup export import restore json dictionary snippets styles"),
+        SettingSearchItem(id: "privacy_legal", title: "Privacy Policy, Security & Legal", subtitle: "Data practices, risk disclaimer, consent, and clear all local data", tab: 0, tabName: "General", icon: "lock.shield", keywords: "privacy policy legal consent risk security delete data keys"),
+        SettingSearchItem(id: "updates", title: "Software Updates", subtitle: "Check for updates and auto-check toggle", tab: 0, tabName: "General", icon: "arrow.down.circle", keywords: "update github check version"),
+
+        SettingSearchItem(id: "notetaker_folder", title: "Markdown Notes Folder", subtitle: "Choose Obsidian vault or local folder for .md notes", tab: 5, tabName: "Notetaker", icon: "folder", keywords: "notetaker markdown md obsidian vault folder"),
+        SettingSearchItem(id: "notetaker_hotkey", title: "Notetaker Shortcut & Mode", subtitle: "Hotkey (default ⌥N) and Hold / Tap / Smart Toggle", tab: 5, tabName: "Notetaker", icon: "note.text", keywords: "notetaker hotkey mode hold tap toggle"),
+        SettingSearchItem(id: "notetaker_ai", title: "Format Saved .md Notes with AI", subtitle: "Generate Title, Summary, and Key Points", tab: 5, tabName: "Notetaker", icon: "sparkles", keywords: "notetaker ai markdown summary format"),
+
+        SettingSearchItem(id: "ai_provider", title: "AI Provider & Backup API Keys", subtitle: "Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral, DeepSeek, Multi-Key Failover", tab: 2, tabName: "AI", icon: "sparkles", keywords: "ai gemini openai anthropic claude groq openrouter mistral deepseek ollama lm studio key backup failover multiple"),
+        SettingSearchItem(id: "ai_model", title: "AI Model & Presets", subtitle: "Choose gemini-flash-lite-latest or another model", tab: 2, tabName: "AI", icon: "cpu", keywords: "ai model flash lite llama qwen gpt claude mistral deepseek"),
+        SettingSearchItem(id: "ai_hotkey", title: "AI-Enhanced Dictation Hotkey", subtitle: "Shortcut for AI cleanup dictation (default ⇧⌥Q)", tab: 2, tabName: "AI", icon: "keyboard", keywords: "ai hotkey shortcut shift option q"),
+        SettingSearchItem(id: "ai_prompt", title: "Custom AI System Prompt", subtitle: "Customize formatting, email, list, and prompt rules", tab: 2, tabName: "AI", icon: "text.alignleft", keywords: "prompt instruction system wispr flow emoji"),
+        SettingSearchItem(id: "ai_context", title: "Paragraph Context & App-Aware AI", subtitle: "Read preceding words before cursor and adapt tone per app", tab: 2, tabName: "AI", icon: "text.quote", keywords: "paragraph context preceding app aware tone"),
+        SettingSearchItem(id: "smart_app_profiles", title: "Smart App Profiles", subtitle: "Automatically apply Raw, AI, or a Custom Style per app (Mail, Slack, VS Code)", tab: 2, tabName: "AI", icon: "app.badge.checkmark", keywords: "app profiles rules automatic mail slack terminal vscode obsidian style"),
+
+        SettingSearchItem(id: "custom_styles", title: "Custom Styles & Formatting Shortcuts", subtitle: "Configure ⌥1 Clean, ⌥2 Prompt, and ⌥3 Custom Styles", tab: 6, tabName: "Custom Styles", icon: "wand.and.stars", keywords: "styles clean prompt option 1 2 3 rewrite"),
+
+        SettingSearchItem(id: "auto_learn_words", title: "Suggest Custom Words on Edit", subtitle: "Auto-prompt to save manually corrected names & acronyms", tab: 7, tabName: "Dictionary", icon: "book.closed", keywords: "learn suggest custom word correction popup"),
+        SettingSearchItem(id: "custom_words", title: "Custom Words", subtitle: "Names, acronyms, and technical terms for speech accuracy", tab: 7, tabName: "Dictionary", icon: "textformat", keywords: "custom words names acronyms spelling vocabulary"),
+        SettingSearchItem(id: "voice_snippets", title: "Voice Snippets", subtitle: "Spoken trigger phrases that expand into full text", tab: 7, tabName: "Dictionary", icon: "text.insert", keywords: "snippets expander trigger email phrase"),
+
+        SettingSearchItem(id: "models_manage", title: "Download & Manage Dictation Models", subtitle: "Local speech models, Apple Speech, Whisper, Moonshine, custom .gguf", tab: 1, tabName: "Models", icon: "cpu", keywords: "models download parakeet whisper moonshine cohere gguf install apple"),
+        SettingSearchItem(id: "apple_speech", title: "Apple Built-in Speech (macOS)", subtitle: "Use native macOS Speech Recognition with zero model download", tab: 1, tabName: "Models", icon: "apple.logo", keywords: "apple macos speech sfspeechrecognizer built in native no download"),
+        SettingSearchItem(id: "transcribe_file", title: "Transcribe Audio or Video File", subtitle: "Drop .wav, .mp3, .m4a, or .mov files to transcribe", tab: 3, tabName: "Transcribe File", icon: "doc.badge.plus", keywords: "file audio video mp3 wav m4a mov export txt"),
+        SettingSearchItem(id: "history", title: "Transcription History & Stats", subtitle: "Search past transcripts, play audio, or AI polish", tab: 4, tabName: "History", icon: "clock.arrow.circlepath", keywords: "history search playback stats words duration clear"),
+    ]
+}
+
 struct SettingsWindowView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var historyStore: HistoryStore
@@ -311,8 +377,15 @@ struct SettingsWindowView: View {
     @ObservedObject var localState: SettingsWindowLocalState
     @ObservedObject var audioHelper: HistoryAudioPlayer
     @Environment(\.colorScheme) private var systemColorScheme
+    @FocusState private var isSearchFocused: Bool
 
-    private let accentBlue = Color(red: 0.22, green: 0.56, blue: 1.0)
+    private var accentBlue: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
+    private var accentFg: Color {
+        ThemePalette.accentForeground(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
 
     init(
         settingsStore: SettingsStore,
@@ -412,7 +485,7 @@ struct SettingsWindowView: View {
                         Button {
                             cycleTheme()
                         } label: {
-                            Image(systemName: settingsStore.settings.theme.iconName)
+                            Image(systemName: isDark ? "sun.max.fill" : "moon.fill")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(secondaryText)
                                 .frame(width: 26, height: 26)
@@ -422,7 +495,7 @@ struct SettingsWindowView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("Theme: \(settingsStore.settings.theme.displayName)")
+                        .help(isDark ? "Switch to Light Mode" : "Switch to Dark Mode")
                     }
                     .padding(.trailing, 12)
                 }
@@ -474,6 +547,46 @@ struct SettingsWindowView: View {
         .onChange(of: navigation.selectedTab) { _, _ in
             hotkeyManager.captureTarget = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("WhiteDictateFocusSettingsSearch"))) { _ in
+            if settingsStore.settings.sidebarCollapsed {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    settingsStore.settings.sidebarCollapsed = false
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                isSearchFocused = true
+            }
+        }
+        .onChange(of: localState.settingsSearchQuery) { _, _ in
+            localState.selectedSearchIndex = 0
+        }
+        .onKeyPress(.escape) {
+            if !localState.settingsSearchQuery.isEmpty {
+                localState.settingsSearchQuery = ""
+                isSearchFocused = false
+                return .handled
+            }
+            return .ignored
+        }
+        .onKeyPress(.downArrow) {
+            let results = filteredSearchItems
+            guard !localState.settingsSearchQuery.isEmpty, !results.isEmpty else { return .ignored }
+            localState.selectedSearchIndex = min(results.count - 1, localState.selectedSearchIndex + 1)
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            let results = filteredSearchItems
+            guard !localState.settingsSearchQuery.isEmpty, !results.isEmpty else { return .ignored }
+            localState.selectedSearchIndex = max(0, localState.selectedSearchIndex - 1)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            let results = filteredSearchItems
+            guard !localState.settingsSearchQuery.isEmpty, !results.isEmpty else { return .ignored }
+            let idx = max(0, min(results.count - 1, localState.selectedSearchIndex))
+            jumpToSearchResult(results[idx])
+            return .handled
+        }
         .onDisappear {
             hotkeyManager.captureTarget = nil
         }
@@ -488,6 +601,24 @@ struct SettingsWindowView: View {
         } message: {
             let extra = max(0, historyStore.entries.count - 5)
             Text("You currently have \(historyStore.entries.count) recordings. Enabling this will permanently delete \(extra) older recording(s) and their audio files.")
+        }
+        .alert("Delete All History & Saved API Keys?", isPresented: $localState.showClearAllDataAlert) {
+            Button("Delete Everything", role: .destructive) {
+                audioHelper.stop()
+                historyStore.clearAll()
+                secretsStore.clearAllAPIKeys()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently deletes all transcription history, saved .wav audio clips, and encrypted Cloud AI API keys stored on this Mac.")
+        }
+        .sheet(isPresented: $localState.showPrivacySheet) {
+            PrivacyPolicySheetView(
+                isDark: isDark,
+                acceptedAt: settingsStore.settings.privacyAcceptedAt
+            ) {
+                localState.showPrivacySheet = false
+            }
         }
         .sheet(item: $updateManager.pendingWhatsNew) { info in
             WhatsNewSheetView(info: info, isDark: isDark) {
@@ -590,9 +721,8 @@ struct SettingsWindowView: View {
     }
 
     private func cycleTheme() {
-        let all = AppTheme.allCases
-        if let idx = all.firstIndex(of: settingsStore.settings.theme) {
-            settingsStore.settings.theme = all[(idx + 1) % all.count]
+        withAnimation(.easeInOut(duration: 0.18)) {
+            settingsStore.settings.theme = isDark ? .light : .dark
         }
     }
 
@@ -607,7 +737,25 @@ struct SettingsWindowView: View {
             if isCollapsed {
                 logoBadge
                     .padding(.top, 8)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 8)
+
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        settingsStore.settings.sidebarCollapsed = false
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        isSearchFocused = true
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(secondaryText)
+                        .frame(width: 42, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(cardFill))
+                }
+                .buttonStyle(.plain)
+                .help("Search settings (⌘F)")
+                .padding(.bottom, 4)
             } else {
                 HStack(spacing: 11) {
                     logoBadge
@@ -625,19 +773,55 @@ struct SettingsWindowView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
-                .padding(.bottom, 14)
+                .padding(.bottom, 8)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(secondaryText)
+                    TextField("Search settings…", text: $localState.settingsSearchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($isSearchFocused)
+                    if !localState.settingsSearchQuery.isEmpty {
+                        Button {
+                            localState.settingsSearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text("⌘F")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(secondaryText.opacity(0.7))
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(cardFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isSearchFocused ? accentBlue.opacity(0.65) : cardBorder, lineWidth: 1)
+                        )
+                )
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
             }
 
             sidebarButton(tag: 0, title: "General", icon: "slider.horizontal.3")
-            sidebarButton(tag: 1, title: "Models", icon: "cpu")
+            sidebarButton(tag: 5, title: "Notetaker", icon: "note.text")
             sidebarButton(tag: 2, title: "AI", icon: "sparkles")
             sidebarButton(tag: 6, title: "Custom Styles", icon: "wand.and.stars")
+            sidebarButton(tag: 7, title: "Dictionary", icon: "book.closed")
             sidebarButton(tag: 3, title: "Transcribe File", icon: "doc.badge.plus")
             sidebarButton(tag: 4, title: "History", icon: "clock.arrow.circlepath")
 
             Spacer()
 
-            bottomNotetakerCard
             bottomModelSwitcherCard
         }
         .frame(width: isCollapsed ? 66 : 204)
@@ -678,133 +862,90 @@ struct SettingsWindowView: View {
         .help(isCollapsed ? "Expand sidebar" : "Minimize sidebar")
     }
 
-    private var bottomNotetakerCard: some View {
-        let active = navigation.selectedTab == 5
-        let isRecordingNote = (coordinator.state == .recording && coordinator.sessionKind == .notetaker)
-        let noteAmber = Color(red: 1.0, green: 0.68, blue: 0.24)
-
-        return Button {
-            withAnimation(.easeOut(duration: 0.14)) {
-                navigation.selectedTab = 5
-            }
-        } label: {
-            if isCollapsed {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "note.text")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(isRecordingNote ? noteAmber : (active ? accentBlue : secondaryText))
-                        .frame(width: 38, height: 34)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(active ? accentBlue.opacity(isDark ? 0.22 : 0.16) : cardFill)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(active ? accentBlue.opacity(0.45) : cardBorder, lineWidth: 1)
-                                )
-                        )
-                    if isRecordingNote {
-                        Circle()
-                            .fill(noteAmber)
-                            .frame(width: 7, height: 7)
-                            .offset(x: -4, y: 4)
-                    }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "note.text")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isRecordingNote ? noteAmber : (active ? accentBlue : secondaryText))
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("Notetaker")
-                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                            .foregroundStyle(primaryText)
-                            .lineLimit(1)
-                        Text(isRecordingNote ? "Recording note…" : (notetakerManager.hasConfiguredFolder ? "\(notetakerManager.notes.count) notes (.md)" : "Setup notes folder"))
-                            .font(.system(size: 10))
-                            .foregroundStyle(isRecordingNote ? noteAmber : secondaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    Circle()
-                        .fill(isRecordingNote ? noteAmber : (notetakerManager.hasConfiguredFolder ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText.opacity(0.35)))
-                        .frame(width: 6.5, height: 6.5)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(active ? accentBlue.opacity(isDark ? 0.20 : 0.14) : cardFill)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(active ? accentBlue.opacity(0.50) : cardBorder, lineWidth: 1)
-                        )
-                )
-                .padding(.horizontal, 10)
-            }
-        }
-        .buttonStyle(.plain)
-        .help("Notetaker (.md)")
-        .padding(.bottom, 4)
-    }
-
     private var bottomModelSwitcherCard: some View {
-        Group {
+        let modelsActive = navigation.selectedTab == 1
+        let dotColor = modelManager.activeModelDisplayName == "No model installed" ? Color.orange : accentBlue
+
+        return Group {
             if isCollapsed {
-                Menu {
-                    modelSwitcherMenuItems
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        navigation.selectedTab = 1
+                    }
                 } label: {
                     Image(systemName: "cpu")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(modelManager.activeModelDisplayName == "No model installed" ? Color.orange : accentBlue)
+                        .foregroundStyle(modelsActive ? accentBlue : dotColor)
                         .frame(width: 38, height: 34)
                         .background(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(cardFill)
+                                .fill(modelsActive ? accentBlue.opacity(isDark ? 0.22 : 0.16) : cardFill)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(cardBorder, lineWidth: 1)
+                                        .strokeBorder(modelsActive ? accentBlue.opacity(0.55) : cardBorder, lineWidth: 1)
                                 )
                         )
                 }
-                .menuStyle(.borderlessButton)
-                .help("Active Model: \(modelManager.activeModelDisplayName)")
+                .buttonStyle(.plain)
+                .contextMenu {
+                    modelSwitcherMenuItems
+                }
+                .help("Models • \(modelManager.activeModelDisplayName)")
                 .padding(.bottom, 14)
             } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("ACTIVE MODEL")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(secondaryText)
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            navigation.selectedTab = 1
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("ACTIVE MODEL")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(0.6)
+                                .foregroundStyle(modelsActive ? accentBlue : secondaryText)
+
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(dotColor)
+                                    .frame(width: 7, height: 7)
+                                Text(modelManager.activeModelDisplayName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Models")
 
                     Menu {
                         modelSwitcherMenuItems
                     } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(modelManager.activeModelDisplayName == "No model installed" ? Color.orange : accentBlue)
-                                .frame(width: 7, height: 7)
-                            Text(modelManager.activeModelDisplayName)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(primaryText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 2)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(secondaryText)
-                        }
-                        .contentShape(Rectangle())
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(secondaryText)
+                            .frame(width: 24, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                            )
                     }
                     .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Quick Switch Model")
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(cardFill)
+                        .fill(modelsActive ? accentBlue.opacity(isDark ? 0.20 : 0.14) : cardFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(cardBorder, lineWidth: 1)
+                                .strokeBorder(modelsActive ? accentBlue.opacity(0.55) : cardBorder, lineWidth: 1)
                         )
                 )
                 .padding(.horizontal, 10)
@@ -818,44 +959,49 @@ struct SettingsWindowView: View {
         let installed = modelManager.installedCatalogModels
         let customs = modelManager.installedCustomModels
 
-        if installed.isEmpty && customs.isEmpty {
-            Button("Install a model…") {
-                navigation.selectedTab = 1
+        ForEach(installed) { model in
+            Button {
+                modelManager.activateModel(model)
+            } label: {
+                HStack {
+                    Text(model.name)
+                    if modelManager.isActive(model) {
+                        Image(systemName: "checkmark")
+                    }
+                }
             }
-        } else {
-            ForEach(installed) { model in
+        }
+
+        Button {
+            modelManager.activateAppleSpeech()
+        } label: {
+            HStack {
+                Text("Apple Built-in Speech (macOS)")
+                if modelManager.isAppleSpeechActive {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+
+        if !customs.isEmpty {
+            Divider()
+            ForEach(customs) { custom in
                 Button {
-                    modelManager.activateModel(model)
+                    modelManager.activateCustomFile(custom.url)
                 } label: {
                     HStack {
-                        Text(model.name)
-                        if modelManager.isActive(model) {
+                        Text(custom.name)
+                        if settingsStore.settings.modelPath == custom.url.path {
                             Image(systemName: "checkmark")
                         }
                     }
                 }
             }
+        }
 
-            if !customs.isEmpty {
-                Divider()
-                ForEach(customs) { custom in
-                    Button {
-                        modelManager.activateCustomFile(custom.url)
-                    } label: {
-                        HStack {
-                            Text(custom.name)
-                            if settingsStore.settings.modelPath == custom.url.path {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Divider()
-            Button("Manage Models…") {
-                navigation.selectedTab = 1
-            }
+        Divider()
+        Button("Manage Models…") {
+            navigation.selectedTab = 1
         }
     }
 
@@ -899,73 +1045,304 @@ struct SettingsWindowView: View {
 
     // MARK: - Main Content
 
+    private var filteredSearchItems: [SettingSearchItem] {
+        let q = localState.settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        return SettingSearchItem.allItems.filter {
+            $0.title.localizedCaseInsensitiveContains(q)
+                || $0.subtitle.localizedCaseInsensitiveContains(q)
+                || $0.tabName.localizedCaseInsensitiveContains(q)
+                || $0.keywords.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private func jumpToSearchResult(_ item: SettingSearchItem) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            navigation.selectedTab = item.tab
+            localState.settingsSearchQuery = ""
+        }
+        localState.pendingScrollAnchor = item.id
+        isSearchFocused = false
+    }
+
     @ViewBuilder
     private var mainContent: some View {
-        switch navigation.selectedTab {
-        case 1:
-            modelsTab
-        case 2:
-            AITabView(
-                settingsStore: settingsStore,
-                secretsStore: secretsStore,
-                hotkeyManager: hotkeyManager,
-                localState: localState.aiState,
-                isDark: isDark
-            )
-        case 3:
-            transcribeFileTab
-        case 4:
-            historyTab
-        case 5:
-            NotetakerTabView(
-                settingsStore: settingsStore,
-                notetakerManager: notetakerManager,
-                coordinator: coordinator,
-                hotkeyManager: hotkeyManager,
-                localState: localState.notetakerState,
-                isDark: isDark
-            )
-        case 6:
-            CustomStylesTabView(
-                settingsStore: settingsStore,
-                secretsStore: secretsStore,
-                hotkeyManager: hotkeyManager,
-                localState: localState.customStylesState,
-                isDark: isDark,
-                onOpenAITab: {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        navigation.selectedTab = 2
+        if !localState.settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            settingsSearchResultsView
+        } else {
+            switch navigation.selectedTab {
+            case 1:
+                modelsTab
+            case 2:
+                AITabView(
+                    settingsStore: settingsStore,
+                    secretsStore: secretsStore,
+                    hotkeyManager: hotkeyManager,
+                    localState: localState.aiState,
+                    scrollState: localState,
+                    isDark: isDark
+                )
+            case 3:
+                transcribeFileTab
+            case 4:
+                historyTab
+            case 5:
+                NotetakerTabView(
+                    settingsStore: settingsStore,
+                    notetakerManager: notetakerManager,
+                    coordinator: coordinator,
+                    hotkeyManager: hotkeyManager,
+                    localState: localState.notetakerState,
+                    scrollState: localState,
+                    isDark: isDark
+                )
+            case 6:
+                CustomStylesTabView(
+                    settingsStore: settingsStore,
+                    secretsStore: secretsStore,
+                    hotkeyManager: hotkeyManager,
+                    localState: localState.customStylesState,
+                    scrollState: localState,
+                    isDark: isDark,
+                    onOpenAITab: {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            navigation.selectedTab = 2
+                        }
+                    }
+                )
+            case 7:
+                dictionaryTab
+            default:
+                generalSettingsTab
+            }
+        }
+    }
+
+    private var settingsSearchResultsView: some View {
+        let results = filteredSearchItems
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Search Results")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(primaryText)
+                    Spacer()
+                    Text("↑↓ Navigate • ⏎ Open • Esc Clear")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(secondaryText)
+                }
+                .padding(.top, 18)
+
+                if results.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 24))
+                            .foregroundStyle(secondaryText)
+                        Text("No settings match \"\(localState.settingsSearchQuery)\"")
+                            .font(.system(size: 13))
+                            .foregroundStyle(secondaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
+                            let selected = idx == localState.selectedSearchIndex
+                            Button {
+                                jumpToSearchResult(item)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(selected ? accentBlue : secondaryText)
+                                        .frame(width: 30, height: 30)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(cardFill)
+                                        )
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(primaryText)
+                                        Text(item.subtitle)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(secondaryText)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer()
+
+                                    Text(item.tabName)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(selected ? accentFg : secondaryText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(selected ? accentBlue : cardFill)
+                                        )
+                                }
+                                .padding(12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(selected ? accentBlue.opacity(isDark ? 0.18 : 0.12) : cardFill)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                .strokeBorder(selected ? accentBlue.opacity(0.55) : cardBorder, lineWidth: 1)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-            )
-        default:
-            generalSettingsTab
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 24)
         }
     }
 
     // MARK: - General Tab
 
     private var generalSettingsTab: some View {
-        ScrollView {
+        SearchScrollContainer(
+            pendingAnchor: $localState.pendingScrollAnchor,
+            highlightedAnchor: $localState.highlightedAnchor
+        ) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("General")
-                    .font(.system(size: 21, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(primaryText)
                     .padding(.top, 18)
 
                 glassSection(title: "Appearance") {
-                    HStack {
-                        Label("Theme", systemImage: "paintbrush.fill")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(primaryText)
-                        Spacer()
-                        Picker("", selection: $settingsStore.settings.theme) {
-                            ForEach(AppTheme.allCases) { theme in
-                                Text(theme.displayName).tag(theme)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("App Theme", systemImage: "paintbrush.fill")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text("Titlebar button toggles Light/Dark quickly; System follows macOS.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            Picker("", selection: $settingsStore.settings.theme) {
+                                ForEach(AppTheme.allCases) { theme in
+                                    Text(theme.displayName).tag(theme)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 210)
+                        }
+                        .padding(4)
+                        .settingAnchor("theme", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Accent Color", systemImage: "paintpalette.fill")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text("Choose monochrome, preset highlights, or any color from the palette.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            HStack(spacing: 6) {
+                                ForEach(AccentColorPreset.presets) { preset in
+                                    let isSelected = settingsStore.settings.accentColorHex.uppercased() == preset.id.uppercased()
+                                    let swatchColor = ThemePalette.accentColor(hex: preset.id, isDark: isDark)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            settingsStore.settings.accentColorHex = preset.id
+                                        }
+                                    } label: {
+                                        Circle()
+                                            .fill(swatchColor)
+                                            .frame(width: 18, height: 18)
+                                            .overlay(
+                                                Circle()
+                                                    .strokeBorder(
+                                                        isSelected
+                                                            ? (isDark ? Color.white : Color.black)
+                                                            : (isDark ? Color.white.opacity(0.25) : Color.black.opacity(0.20)),
+                                                        lineWidth: isSelected ? 2 : 1
+                                                    )
+                                            )
+                                            .scaleEffect(isSelected ? 1.12 : 1.0)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(preset.name)
+                                }
+
+                                ColorPicker(
+                                    "",
+                                    selection: Binding(
+                                        get: { ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark) },
+                                        set: { newColor in
+                                            if let hex = newColor.toHexString() {
+                                                settingsStore.settings.accentColorHex = hex
+                                            }
+                                        }
+                                    ),
+                                    supportsOpacity: false
+                                )
+                                .labelsHidden()
+                                .help("Custom Accent Color")
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
+                        .padding(4)
+                        .settingAnchor("accent_color", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Label("Dictation Popup Style", systemImage: "rectangle.compress.vertical")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Spacer()
+                                Button("Preview") {
+                                    coordinator.previewOverlayStyle()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("Show a 3.5-second live preview of the selected popup style")
+
+                                Picker("", selection: $settingsStore.settings.overlayPopupStyle) {
+                                    ForEach(OverlayPopupStyle.allCases) { style in
+                                        Text(style.shortName).tag(style)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 210)
+                            }
+                            Text(settingsStore.settings.overlayPopupStyle.explanation)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                        }
+                        .padding(4)
+                        .settingAnchor("popup_style", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Compact Sidebar",
+                            subtitle: "Show icon-only navigation rail along the left edge.",
+                            isOn: Binding(
+                                get: { settingsStore.settings.sidebarCollapsed },
+                                set: { collapsed in
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                        settingsStore.settings.sidebarCollapsed = collapsed
+                                    }
+                                }
+                            )
+                        )
+                        .padding(4)
+                        .settingAnchor("compact_sidebar", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
                     }
                 }
 
@@ -979,13 +1356,28 @@ struct SettingsWindowView: View {
                             subtitle: "Direct speech-to-text keeping original wording. AI Dictation (\(ShortcutDisplay.format(keyCode: settingsStore.settings.aiHotkeyKeyCode, modifiers: settingsStore.settings.aiHotkeyModifiers))) is set in AI.",
                             isDark: isDark
                         )
+                        .padding(4)
+                        .settingAnchor("dictation_shortcut", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        ShortcutCaptureRow(
+                            settingsStore: settingsStore,
+                            hotkeyManager: hotkeyManager,
+                            target: .pasteLastTranscript,
+                            title: "Paste Last Transcript Shortcut",
+                            subtitle: "Re-pastes your most recent dictation from WhiteDictate without relying on your system clipboard.",
+                            isDark: isDark
+                        )
+                        .padding(4)
+                        .settingAnchor("paste_last_shortcut", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
 
                         Divider().opacity(0.35)
 
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text("Dictation Activation Mode")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(primaryText)
                                 Spacer()
                                 Picker("", selection: $settingsStore.settings.activationMode) {
@@ -999,31 +1391,446 @@ struct SettingsWindowView: View {
                             Text(settingsStore.settings.activationMode.explanation)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(secondaryText)
+
+                            if settingsStore.settings.activationMode == .holdOrToggle {
+                                Divider().opacity(0.35).padding(.vertical, 4)
+                                HStack {
+                                    Text("Hold Threshold")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(primaryText)
+                                    Slider(
+                                        value: Binding(
+                                            get: { Double(settingsStore.settings.holdThresholdMs) },
+                                            set: { settingsStore.settings.holdThresholdMs = Int($0) }
+                                        ),
+                                        in: 150...600,
+                                        step: 25
+                                    )
+                                    Text("\(settingsStore.settings.holdThresholdMs) ms")
+                                        .monospacedDigit()
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(secondaryText)
+                                        .frame(width: 54, alignment: .trailing)
+                                }
+                            }
+                        }
+                        .padding(4)
+                        .settingAnchor("activation_mode", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+                    }
+                }
+
+                glassSection(title: "Audio & Model Memory") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Active Model")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(primaryText)
+                                    Text(modelManager.activeModelDisplayName)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(secondaryText)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Button("Reveal in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([modelManager.activeModelRevealTarget])
+                                }
+                                .buttonStyle(.bordered)
+                                Button("Models") {
+                                    navigation.selectedTab = 1
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(accentBlue)
+                            }
+
+                            Divider().opacity(0.35)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Text("Unload Model After Use")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(primaryText)
+
+                                    Text(coordinator.isModelCachedInMemory ? "Loaded in RAM" : "Unloaded")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(coordinator.isModelCachedInMemory ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(coordinator.isModelCachedInMemory ? Color.green.opacity(isDark ? 0.18 : 0.12) : cardFill)
+                                        )
+
+                                    Spacer()
+
+                                    if coordinator.isModelCachedInMemory {
+                                        Button("Unload Now") {
+                                            coordinator.unloadCachedModelNow()
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+
+                                    Picker("", selection: $settingsStore.settings.modelKeepAlivePolicy) {
+                                        ForEach(ModelKeepAlivePolicy.allCases) { policy in
+                                            Text(policy.displayName).tag(policy)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(width: 190)
+                                }
+                                Text(settingsStore.settings.modelKeepAlivePolicy.explanation)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                        }
+                        .padding(4)
+                        .settingAnchor("active_model", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        if modelManager.isActiveModelMultilingual {
+                            Divider().opacity(0.35)
+
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label("Dictation Language", systemImage: "globe")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(primaryText)
+                                    Text("Auto-Detect or pin a spoken language for this multilingual model.")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(secondaryText)
+                                }
+                                Spacer()
+                                Picker("", selection: $settingsStore.settings.dictationLanguageCode) {
+                                    ForEach(DictationLanguageOption.presets) { lang in
+                                        Text(lang.name).tag(lang.id)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 210)
+                            }
+                            .padding(4)
+                            .settingAnchor("dictation_language", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
                         }
 
-                        if settingsStore.settings.activationMode == .holdOrToggle {
-                            Divider().opacity(0.35)
-                            HStack {
-                                Text("Hold Threshold")
-                                    .font(.system(size: 13))
+                        Divider().opacity(0.35)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Translate Output To", systemImage: "character.bubble")
+                                    .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(primaryText)
-                                Slider(
-                                    value: Binding(
-                                        get: { Double(settingsStore.settings.holdThresholdMs) },
-                                        set: { settingsStore.settings.holdThresholdMs = Int($0) }
-                                    ),
-                                    in: 150...600,
-                                    step: 25
-                                )
-                                Text("\(settingsStore.settings.holdThresholdMs) ms")
-                                    .monospacedDigit()
-                                    .font(.system(size: 12))
+                                Text("Uses on-device Whisper translate for English when AI is Off, or AI for any target language.")
+                                    .font(.system(size: 11.5))
                                     .foregroundStyle(secondaryText)
-                                    .frame(width: 54, alignment: .trailing)
+                            }
+                            Spacer()
+                            Picker("", selection: $settingsStore.settings.translationTargetLanguageCode) {
+                                ForEach(DictationLanguageOption.translationTargets) { lang in
+                                    Text(lang.name).tag(lang.code)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 210)
+                        }
+                        .padding(4)
+                        .settingAnchor("translation_language", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        HStack {
+                            Text("Microphone")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(primaryText)
+                            Spacer()
+                            Picker(
+                                "",
+                                selection: Binding(
+                                    get: { settingsStore.settings.selectedInputDeviceUID ?? "" },
+                                    set: { settingsStore.settings.selectedInputDeviceUID = $0.isEmpty ? nil : $0 }
+                                )
+                            ) {
+                                Text("System Default").tag("")
+                                ForEach(localState.inputDevices) { dev in
+                                    Text(dev.name).tag(dev.uid)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 240)
+                        }
+                        .padding(4)
+                        .settingAnchor("microphone", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+                    }
+                }
+
+                glassSection(title: "Behavior & Delivery") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text("After Dictation Delivery")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Spacer()
+                                Picker(
+                                    "",
+                                    selection: Binding(
+                                        get: { settingsStore.settings.deliveryMode },
+                                        set: { mode in
+                                            settingsStore.settings.deliveryMode = mode
+                                            settingsStore.settings.autoPaste = (mode != .copyOnly)
+                                        }
+                                    )
+                                ) {
+                                    ForEach(DictationDeliveryMode.allCases) { mode in
+                                        Text(mode.displayName).tag(mode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 240)
+                            }
+                            Text(settingsStore.settings.deliveryMode.explanation)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                        }
+                        .padding(4)
+                        .settingAnchor("delivery_mode", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Remove Filler Words",
+                            subtitle: "Strips spoken fillers like um, uh, and er automatically.",
+                            isOn: $settingsStore.settings.removeFillerWords
+                        )
+                        .padding(4)
+                        .settingAnchor("fillers", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Mute System Audio While Dictating",
+                            subtitle: "Silences playback while recording and unmutes immediately after.",
+                            isOn: $settingsStore.settings.autoPauseMediaWhileDictating
+                        )
+                        .padding(4)
+                        .settingAnchor("mute_audio", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Play Subtle Recording Sound Cues",
+                            subtitle: "Soft chime when dictation starts and finishes.",
+                            isOn: $settingsStore.settings.playRecordingSounds
+                        )
+                        .padding(4)
+                        .settingAnchor("sound_cues", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("AI Post-Processing")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text(aiSummaryLabel)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            Button("Configure AI…") {
+                                navigation.selectedTab = 2
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Launch at Login",
+                            subtitle: "Start WhiteDictate automatically in the menu bar when signing in.",
+                            isOn: Binding(
+                                get: { settingsStore.settings.launchAtLogin },
+                                set: { settingsStore.setLaunchAtLogin($0) }
+                            )
+                        )
+                        .padding(4)
+                        .settingAnchor("launch_login", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+                    }
+                }
+
+                glassSection(title: "Recordings & Storage") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switchRow(
+                            title: "Save WAV Audio Recordings",
+                            subtitle: "Keep audio clips alongside History entries for playback.",
+                            isOn: $settingsStore.settings.saveRecordings
+                        )
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Keep Only Last 5 Recordings",
+                            subtitle: "Automatically prunes older WAV recordings to save disk space.",
+                            isOn: Binding(
+                                get: { settingsStore.settings.keepLastFiveRecordings },
+                                set: { enabled in
+                                    if enabled {
+                                        if historyStore.entries.count > 5 {
+                                            localState.showPruneConfirmAlert = true
+                                        } else {
+                                            settingsStore.settings.keepLastFiveRecordings = true
+                                        }
+                                    } else {
+                                        settingsStore.settings.keepLastFiveRecordings = false
+                                    }
+                                }
+                            )
+                        )
+
+                        Divider().opacity(0.35)
+
+                        HStack {
+                            Button("Reveal Folder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([historyStore.recordingsDir])
+                            }
+                            .buttonStyle(.bordered)
+
+                            Spacer()
+
+                            neutralDestructiveButton(title: "Clear All Recordings", icon: "trash") {
+                                historyStore.clearAll()
+                            }
+                            .disabled(historyStore.entries.isEmpty)
+                            .opacity(historyStore.entries.isEmpty ? 0.45 : 1)
+                        }
+                    }
+                }
+                .settingAnchor("recordings_storage", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+
+                glassSection(title: "Onboarding") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Welcome Setup Guide")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(primaryText)
+                            Text("Revisit the initial setup for model, shortcuts, AI, and permissions.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                        }
+                        Spacer()
+                        Button("Show Welcome Guide") {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                                navigation.welcomeState.step = 0
+                                navigation.showWelcome = true
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .settingAnchor("welcome_guide", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+
+                glassSection(title: "Backup & Restore") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Export or Restore Settings & Dictionary")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text("Includes Custom Words, Voice Snippets, Custom Styles, App Profiles, and preferences (API keys are never exported).")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            Button("Import…") {
+                                importSettingsBackup()
+                            }
+                            .buttonStyle(.bordered)
+
+                            Button("Export Backup…") {
+                                exportSettingsBackup()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accentBlue)
+                        }
+
+                        if let msg = localState.backupStatusMessage {
+                            Text(msg)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(localState.backupStatusIsError ? Color.orange : Color(red: 0.25, green: 0.85, blue: 0.50))
+                        }
+                    }
+                }
+                .settingAnchor("backup_restore", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+
+                glassSection(title: "Privacy, Security & Legal") {
+                    VStack(alignment: .leading, spacing: 11) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Privacy Policy & Risk Notice", systemImage: "lock.shield.fill")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text(settingsStore.settings.hasAcceptedPrivacyPolicy
+                                     ? "Local-first storage (0700/0600), AES-GCM encrypted API keys, AXSecureTextField blocking, HTTPS-verified updates."
+                                     : "Review how audio, transcripts, and optional AI keys are handled.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            Button("View Policy & Risks…") {
+                                localState.showPrivacySheet = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        Divider().opacity(0.35)
+
+                        HStack {
+                            Button("Reveal App Data Folder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([SettingsStore.appSupportURL])
+                            }
+                            .buttonStyle(.bordered)
+
+                            Spacer()
+
+                            neutralDestructiveButton(title: "Delete History & API Keys", icon: "trash") {
+                                localState.showClearAllDataAlert = true
                             }
                         }
                     }
                 }
+                .settingAnchor("privacy_legal", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+
+                glassSection(title: "Software Updates") {
+                    softwareUpdatesContent
+                }
+                .settingAnchor("updates", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 24)
+        }
+    }
+
+    // MARK: - Dictionary Tab
+
+    private var dictionaryTab: some View {
+        SearchScrollContainer(
+            pendingAnchor: $localState.pendingScrollAnchor,
+            highlightedAnchor: $localState.highlightedAnchor
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Dictionary")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(primaryText)
+                    .padding(.top, 18)
+
+                glassSection(title: "Smart Word Learning") {
+                    switchRow(
+                        title: "Suggest Custom Words After Manual Edits",
+                        subtitle: "Watches pasted text briefly for spelling fixes on names, acronyms, or rare terms and offers a subtle one-click Add pill.",
+                        isOn: $settingsStore.settings.autoSuggestCustomWordsOnEdit
+                    )
+                }
+                .settingAnchor("auto_learn_words", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
 
                 glassSection(title: "Custom Words") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -1067,7 +1874,9 @@ struct SettingsWindowView: View {
                                                 .font(.system(size: 11.5, weight: .medium))
                                                 .foregroundStyle(primaryText)
                                             Button {
-                                                settingsStore.settings.customWords.removeAll { $0 == word }
+                                                withAnimation(.easeOut(duration: 0.14)) {
+                                                    settingsStore.settings.customWords.removeAll { $0 == word }
+                                                }
                                             } label: {
                                                 Image(systemName: "xmark")
                                                     .font(.system(size: 9, weight: .bold))
@@ -1091,6 +1900,7 @@ struct SettingsWindowView: View {
                         }
                     }
                 }
+                .settingAnchor("custom_words", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
 
                 glassSection(title: "Voice Snippets (Text Expanders)") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -1141,20 +1951,6 @@ struct SettingsWindowView: View {
                             VStack(spacing: 6) {
                                 ForEach(settingsStore.settings.voiceSnippets) { snippet in
                                     HStack(spacing: 8) {
-                                        Toggle(
-                                            "",
-                                            isOn: Binding(
-                                                get: { snippet.isEnabled },
-                                                set: { enabled in
-                                                    if let idx = settingsStore.settings.voiceSnippets.firstIndex(where: { $0.id == snippet.id }) {
-                                                        settingsStore.settings.voiceSnippets[idx].isEnabled = enabled
-                                                    }
-                                                }
-                                            )
-                                        )
-                                        .labelsHidden()
-                                        .controlSize(.small)
-
                                         Text("\"\(snippet.trigger)\"")
                                             .font(.system(size: 12, weight: .semibold))
                                             .foregroundStyle(snippet.isEnabled ? primaryText : secondaryText)
@@ -1171,14 +1967,28 @@ struct SettingsWindowView: View {
 
                                         Spacer()
 
-                                        Button {
-                                            settingsStore.settings.voiceSnippets.removeAll { $0.id == snippet.id }
-                                        } label: {
-                                            Image(systemName: "trash")
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(.red.opacity(0.85))
+                                        Toggle(
+                                            "",
+                                            isOn: Binding(
+                                                get: { snippet.isEnabled },
+                                                set: { enabled in
+                                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                                        if let idx = settingsStore.settings.voiceSnippets.firstIndex(where: { $0.id == snippet.id }) {
+                                                            settingsStore.settings.voiceSnippets[idx].isEnabled = enabled
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        )
+                                        .labelsHidden()
+                                        .toggleStyle(.switch)
+                                        .controlSize(.small)
+
+                                        neutralDestructiveButton(title: nil, icon: "trash") {
+                                            withAnimation(.easeOut(duration: 0.14)) {
+                                                settingsStore.settings.voiceSnippets.removeAll { $0.id == snippet.id }
+                                            }
                                         }
-                                        .buttonStyle(.plain)
                                         .help("Delete snippet")
                                     }
                                     .padding(.horizontal, 10)
@@ -1192,213 +2002,58 @@ struct SettingsWindowView: View {
                         }
                     }
                 }
-
-                glassSection(title: "Recordings & Storage") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Toggle("Save WAV audio recordings", isOn: $settingsStore.settings.saveRecordings)
-                            .font(.system(size: 13))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Divider().opacity(0.35)
-
-                        Toggle(
-                            "Keep only last 5 recordings",
-                            isOn: Binding(
-                                get: { settingsStore.settings.keepLastFiveRecordings },
-                                set: { enabled in
-                                    if enabled {
-                                        if historyStore.entries.count > 5 {
-                                            localState.showPruneConfirmAlert = true
-                                        } else {
-                                            settingsStore.settings.keepLastFiveRecordings = true
-                                        }
-                                    } else {
-                                        settingsStore.settings.keepLastFiveRecordings = false
-                                    }
-                                }
-                            )
-                        )
-                        .font(.system(size: 13))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Divider().opacity(0.35)
-
-                        HStack {
-                            Button("Reveal Folder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([historyStore.recordingsDir])
-                            }
-                            .buttonStyle(.bordered)
-
-                            Spacer()
-
-                            Button(role: .destructive) {
-                                historyStore.clearAll()
-                            } label: {
-                                Label("Clear All Recordings", systemImage: "trash")
-                                    .font(.system(size: 12, weight: .medium))
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(.red)
-                            .disabled(historyStore.entries.isEmpty)
-                        }
-                    }
-                }
-
-                glassSection(title: "Model, Audio & Delivery") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 8) {
-                            Text("Active Model")
-                                .font(.system(size: 13))
-                                .foregroundStyle(primaryText)
-                            Spacer()
-                            Text(modelManager.activeModelDisplayName)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(secondaryText)
-                                .lineLimit(1)
-                            Button("Reveal in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([modelManager.activeModelRevealTarget])
-                            }
-                            .buttonStyle(.bordered)
-                            Button("Models") {
-                                navigation.selectedTab = 1
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(accentBlue)
-                        }
-
-                        Divider().opacity(0.35)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                Text("Unload Model After Use")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(primaryText)
-
-                                Text(coordinator.isModelCachedInMemory ? "Loaded in RAM" : "Unloaded")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(coordinator.isModelCachedInMemory ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2.5)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(coordinator.isModelCachedInMemory ? Color.green.opacity(isDark ? 0.18 : 0.12) : cardFill)
-                                    )
-
-                                Spacer()
-
-                                if coordinator.isModelCachedInMemory {
-                                    Button("Unload Now") {
-                                        coordinator.unloadCachedModelNow()
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-
-                                Picker("", selection: $settingsStore.settings.modelKeepAlivePolicy) {
-                                    ForEach(ModelKeepAlivePolicy.allCases) { policy in
-                                        Text(policy.displayName).tag(policy)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(width: 190)
-                            }
-                            Text(settingsStore.settings.modelKeepAlivePolicy.explanation)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(secondaryText)
-                        }
-
-                        Divider().opacity(0.35)
-
-                        HStack {
-                            Text("Microphone")
-                                .font(.system(size: 13))
-                                .foregroundStyle(primaryText)
-                            Spacer()
-                            Picker(
-                                "",
-                                selection: Binding(
-                                    get: { settingsStore.settings.selectedInputDeviceUID ?? "" },
-                                    set: { settingsStore.settings.selectedInputDeviceUID = $0.isEmpty ? nil : $0 }
-                                )
-                            ) {
-                                Text("System Default").tag("")
-                                ForEach(localState.inputDevices) { dev in
-                                    Text(dev.name).tag(dev.uid)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: 240)
-                        }
-
-                        Divider().opacity(0.35)
-
-                        Toggle("Auto-paste into focused app (Cmd+V)", isOn: $settingsStore.settings.autoPaste)
-                            .font(.system(size: 13))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Toggle("Remove filler words (um, uh, er…)", isOn: $settingsStore.settings.removeFillerWords)
-                            .font(.system(size: 13))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Toggle("Mute system audio while dictating (unmutes when done)", isOn: $settingsStore.settings.autoPauseMediaWhileDictating)
-                            .font(.system(size: 13))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Toggle("Play subtle sound cue when starting & stopping recording", isOn: $settingsStore.settings.playRecordingSounds)
-                            .font(.system(size: 13))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("AI Post-Processing")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(primaryText)
-                                Text(aiSummaryLabel)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(secondaryText)
-                            }
-                            Spacer()
-                            Button("Configure AI…") {
-                                navigation.selectedTab = 2
-                            }
-                            .buttonStyle(.bordered)
-                        }
-
-                        Toggle(
-                            "Launch at Login",
-                            isOn: Binding(
-                                get: { settingsStore.settings.launchAtLogin },
-                                set: { settingsStore.setLaunchAtLogin($0) }
-                            )
-                        )
-                        .font(.system(size: 13))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Divider().opacity(0.35)
-
-                        HStack {
-                            Text("Onboarding")
-                                .font(.system(size: 13))
-                                .foregroundStyle(primaryText)
-                            Spacer()
-                            Button("Show Welcome Guide") {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
-                                    navigation.welcomeState.step = 0
-                                    navigation.showWelcome = true
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-                }
-
-                glassSection(title: "Software Updates") {
-                    softwareUpdatesContent
-                }
+                .settingAnchor("voice_snippets", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
             }
             .padding(.horizontal, 22)
             .padding(.bottom, 24)
         }
+    }
+
+    private func switchRow(title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(primaryText)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
+                }
+            }
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .animation(.easeInOut(duration: 0.16), value: isOn.wrappedValue)
+    }
+
+    private func neutralDestructiveButton(title: String?, icon: String, action: @escaping () -> Void) -> some View {
+        let destructiveRed = isDark ? Color(red: 0.96, green: 0.40, blue: 0.40) : Color(red: 0.80, green: 0.18, blue: 0.18)
+        return Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                if let title {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+            }
+            .foregroundStyle(destructiveRed)
+            .padding(.horizontal, title == nil ? 8 : 11)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -1455,9 +2110,11 @@ struct SettingsWindowView: View {
 
             Divider().opacity(0.35)
 
-            Toggle("Automatically check for updates", isOn: $settingsStore.settings.autoUpdateEnabled)
-                .font(.system(size: 13))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            switchRow(
+                title: "Automatically Check for Updates",
+                subtitle: "Checks periodically in the background without auto-installing.",
+                isOn: $settingsStore.settings.autoUpdateEnabled
+            )
         }
     }
 
@@ -1492,7 +2149,10 @@ struct SettingsWindowView: View {
     // MARK: - Models Tab
 
     private var modelsTab: some View {
-        ScrollView {
+        SearchScrollContainer(
+            pendingAnchor: $localState.pendingScrollAnchor,
+            highlightedAnchor: $localState.highlightedAnchor
+        ) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Text("Models")
@@ -1508,6 +2168,7 @@ struct SettingsWindowView: View {
                     .buttonStyle(.bordered)
                 }
                 .padding(.top, 18)
+                .settingAnchor("models_manage", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 10)
 
                 if let err = modelManager.lastError {
                     HStack(spacing: 8) {
@@ -1531,7 +2192,34 @@ struct SettingsWindowView: View {
                     )
                 }
 
-                // Section 1: Installed Models
+                // Multilingual Language Selection when active model supports multiple languages
+                if modelManager.isActiveModelMultilingual {
+                    glassSection(title: "Dictation Language") {
+                        HStack(spacing: 12) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(accentBlue)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Spoken Language")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text("Choose Auto-Detect or pin a specific language for \(modelManager.activeModelDisplayName).")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            Picker("", selection: $settingsStore.settings.dictationLanguageCode) {
+                                ForEach(DictationLanguageOption.presets) { lang in
+                                    Text(lang.name).tag(lang.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 210)
+                        }
+                    }
+                }
+
+                // Section 1: Installed & Built-in Models
                 let installedModels = modelManager.installedCatalogModels
                 let customModels = modelManager.installedCustomModels
 
@@ -1542,8 +2230,8 @@ struct SettingsWindowView: View {
                         .foregroundStyle(Color(red: 0.25, green: 0.85, blue: 0.50))
                         .padding(.leading, 4)
 
-                    if installedModels.isEmpty && customModels.isEmpty {
-                        Text("No models installed. Install a model below.")
+                    if installedModels.isEmpty && customModels.isEmpty && !modelManager.isAppleSpeechActive {
+                        Text("No local .gguf models downloaded. Install a model below or activate Apple Built-in Speech.")
                             .font(.system(size: 12.5))
                             .foregroundStyle(secondaryText)
                             .padding(14)
@@ -1564,6 +2252,55 @@ struct SettingsWindowView: View {
                             installedCustomModelCard(custom)
                         }
                     }
+                }
+
+                // Built-in macOS Speech
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("MACOS BUILT-IN")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(secondaryText)
+                        .padding(.leading, 4)
+
+                    let appleActive = modelManager.isAppleSpeechActive
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text("Apple Built-in Speech (macOS)")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+                                pillBadge("No Download", fill: cardFill, text: secondaryText)
+                                pillBadge("Multilingual", fill: cardFill, text: secondaryText)
+                                if appleActive {
+                                    pillBadge("Active", fill: Color.green.opacity(0.22), text: Color(red: 0.25, green: 0.85, blue: 0.50))
+                                }
+                            }
+                            Text("Uses Apple's native Speech framework built into macOS. Uses zero disk space.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                        }
+
+                        Spacer()
+
+                        if !appleActive {
+                            Button("Use Built-in") {
+                                modelManager.activateAppleSpeech()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accentBlue)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(13)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(cardFill)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(appleActive ? accentBlue.opacity(0.65) : cardBorder, lineWidth: appleActive ? 1.4 : 1)
+                            )
+                    )
+                    .settingAnchor("apple_speech", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
                 }
 
                 // Section 2: Available to Download
@@ -1609,8 +2346,10 @@ struct SettingsWindowView: View {
                     .foregroundStyle(primaryText)
 
                 if model.isRecommended {
-                    pillBadge("Recommended", fill: accentBlue.opacity(0.22), text: accentBlue)
+                    pillBadge("Recommended", fill: accentBlue.opacity(0.18), text: primaryText)
                 }
+
+                pillBadge(model.languageSummary, fill: cardFill, text: secondaryText)
 
                 if active {
                     pillBadge("Active", fill: Color.green.opacity(0.22), text: Color(red: 0.25, green: 0.85, blue: 0.50))
@@ -1636,14 +2375,9 @@ struct SettingsWindowView: View {
                             .tint(accentBlue)
                             .controlSize(.small)
                         }
-                        Button(role: .destructive) {
+                        neutralDestructiveButton(title: nil, icon: "trash") {
                             modelManager.deleteModel(model)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 11.5))
                         }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
                         .controlSize(.small)
                     }
                 } else {
@@ -1713,14 +2447,9 @@ struct SettingsWindowView: View {
                 .controlSize(.small)
             }
 
-            Button(role: .destructive) {
+            neutralDestructiveButton(title: nil, icon: "trash") {
                 modelManager.deleteCustomModel(custom)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11.5))
             }
-            .buttonStyle(.bordered)
-            .tint(.red)
             .controlSize(.small)
         }
         .padding(13)
@@ -2027,20 +2756,16 @@ struct SettingsWindowView: View {
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(primaryText)
                 Spacer()
-                Button(role: .destructive) {
+                neutralDestructiveButton(title: "Clear All", icon: "trash") {
                     audioHelper.stop()
                     historyStore.clearAll()
-                } label: {
-                    Label("Clear All", systemImage: "trash")
-                        .font(.system(size: 12, weight: .semibold))
                 }
-                .buttonStyle(.bordered)
-                .tint(.red)
                 .disabled(historyStore.entries.isEmpty)
+                .opacity(historyStore.entries.isEmpty ? 0.45 : 1)
             }
             .padding(.top, 18)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 usageStatCard(
                     title: "Recordings",
                     value: "\(historyStore.usageStats.totalRecordings)",
@@ -2055,6 +2780,16 @@ struct SettingsWindowView: View {
                     title: "Speaking Time",
                     value: historyStore.usageStats.formattedDuration,
                     icon: "clock.fill"
+                )
+                usageStatCard(
+                    title: "Avg Speed",
+                    value: historyStore.usageStats.averageWPM > 0 ? "\(historyStore.usageStats.averageWPM) WPM" : "—",
+                    icon: "gauge.medium"
+                )
+                usageStatCard(
+                    title: "Time Saved",
+                    value: historyStore.usageStats.formattedTimeSaved,
+                    icon: "bolt.fill"
                 )
             }
 
@@ -2404,6 +3139,42 @@ struct SettingsWindowView: View {
         panel.nameFieldStringValue = "\(baseName).txt"
         if panel.runModal() == .OK, let url = panel.url {
             try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func exportSettingsBackup() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "WhiteDictate-Backup.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                let data = try settingsStore.exportBackupData()
+                try data.write(to: url, options: .atomic)
+                localState.backupStatusIsError = false
+                localState.backupStatusMessage = "Exported backup to \(url.lastPathComponent)."
+            } catch {
+                localState.backupStatusIsError = true
+                localState.backupStatusMessage = "Export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func importSettingsBackup() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                let data = try Data(contentsOf: url)
+                try settingsStore.importBackupData(data)
+                localState.backupStatusIsError = false
+                localState.backupStatusMessage = "Restored settings, custom words, snippets, styles, and app profiles."
+            } catch {
+                localState.backupStatusIsError = true
+                localState.backupStatusMessage = "Invalid backup file: \(error.localizedDescription)"
+            }
         }
     }
 }

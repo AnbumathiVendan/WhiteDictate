@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy &amp; Security — WhiteDictate</title>
+  <meta name="description" content="WhiteDictate Privacy Policy, local data guarantees, optional cloud AI disclosures, and security architecture." />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .legal-doc { max-width: 780px; margin: 0 auto; padding: 36px 20px 72px; }
+    .legal-card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 28px; margin-top: 20px; }
+    .legal-doc h1 { font-size: 2rem; margin-bottom: 8px; }
+    .legal-doc h2 { font-size: 1.15rem; margin: 22px 0 8px; }
+    .legal-doc p, .legal-doc li { color: rgba(255,255,255,0.78); line-height: 1.65; font-size: 0.95rem; }
+    .legal-doc ul { padding-left: 20px; }
+    .legal-doc code { background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 5px; font-size: 0.85em; }
+  </style>
+</head>
+<body>
+  <header class="nav-wrap">
+    <nav class="nav">
+      <a class="brand" href="index.html">
+        <img src="assets/icon.png" alt="WhiteDictate icon" class="brand-icon" />
+        <span>WhiteDictate</span>
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Home</a>
+        <a class="nav-github" href="https://github.com/AnbumathiVendan/WhiteDictate" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="legal-doc">
+    <span class="eyebrow">TRANSPARENCY &amp; LEGAL</span>
+    <h1>Privacy Policy &amp; Security</h1>
+    <p>Last Updated: December 2026 • WhiteDictate (MIT Open-Source macOS App)</p>
+
+    <div class="legal-card">
+      <h2>1. Zero Telemetry &amp; On-Device Defaults</h2>
+      <p>WhiteDictate has no user accounts, no analytics, no ad trackers, and no backend servers operated by its author.</p>
+      <ul>
+        <li><strong>Local Speech Recognition:</strong> Local <code>.gguf</code> models process your microphone audio strictly in memory on your Mac.</li>
+        <li><strong>Local Storage:</strong> History (<code>history.db</code>), optional <code>.wav</code> clips, and Markdown notes remain on your Mac inside user-restricted directories (<code>0700</code> / <code>0600</code>).</li>
+        <li><strong>Encrypted API Keys:</strong> Optional Cloud AI keys are encrypted at rest using AES-GCM (<code>CryptoKit</code>) in <code>secrets.json</code> (<code>0600</code>).</li>
+      </ul>
+
+      <h2>2. Optional Network Features (Opt-In)</h2>
+      <ul>
+        <li><strong>Cloud AI Providers:</strong> When you enable Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral, or DeepSeek, your text (plus optional custom words, app category, and up to 260 characters before your cursor) is sent over HTTPS directly to that provider under their privacy policy.</li>
+        <li><strong>Apple Built-in Speech:</strong> Selecting macOS Built-in Speech uses Apple's <code>SFSpeechRecognizer</code> under Apple's privacy terms.</li>
+        <li><strong>Updates &amp; Models:</strong> GitHub Release updates require HTTPS and strict SHA-256 checksum + bundle ID verification before installation. Custom model URLs require HTTPS.</li>
+      </ul>
+
+      <h2>3. Password Fields &amp; OS Permissions</h2>
+      <p>Microphone access captures voice only while dictating. Accessibility enables global hotkeys and pasting. Password inputs (<code>AXSecureTextField</code>) are explicitly excluded from text reading, context capture, and auto-pasting.</p>
+
+      <h2>4. Risks &amp; Warranty Disclaimer</h2>
+      <p>Automated speech recognition and AI cleanup can introduce errors or unintended edits. Always review generated text before sending or running commands, and avoid dictating passwords or secrets while Cloud AI is active. Provided "AS IS" under the MIT License without warranty or liability.</p>
+
+      <h2>5. Deleting Your Data</h2>
+      <p>Delete recordings, history, or API keys anytime from <strong>General → Privacy, Security &amp; Legal</strong> inside the app, or remove <code>~/Library/Application Support/WhiteDictate/</code>.</p>
+    </div>
+  </main>
+</body>
+</html>

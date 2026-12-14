@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var menuBarPanel: MenuBarPanelController!
     private var mainWindow: NSWindow?
+    private var accessibilityGuideController: AccessibilityGuideWindowController?
     private var cancellables: Set<AnyCancellable> = []
     private static let mainWindowFrameKey = "WhiteDictateMainWindowFrame"
 
@@ -84,11 +85,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeys.onTransformCustom = { [weak dictCoordinator] in
             Task { @MainActor in dictCoordinator?.performTextTransform(.transformCustom) }
         }
+        hotkeys.onPasteLastTranscript = { [weak dictCoordinator] in
+            Task { @MainActor in dictCoordinator?.pasteLastTranscript() }
+        }
         hotkeys.isSessionBusyProvider = { [weak dictCoordinator] in
             dictCoordinator?.state != .idle
         }
         hotkeys.onCapturedShortcut = { [weak settings] target, keyCode, mods in
             settings?.assignShortcut(target: target, keyCode: keyCode, modifiers: mods)
+        }
+        hotkeys.onRequestAccessibilityGuide = { [weak self] in
+            self?.openAccessibilityGuide()
         }
 
         setupMainMenu()
@@ -115,13 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !AudioRecorder.hasPermission() {
                 AudioRecorder.requestPermission { _ in }
             }
-            // Show What's New after an update (and prompt for Accessibility if macOS TCC reset for the updated binary).
+            // Surface What's New after an update (user can click Enable to open the visual Accessibility guide).
             if justUpdated {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                     self?.openMainWindow(tab: 0)
-                    if self?.hotkeyManager.isAccessibilityTrusted == false {
-                        self?.hotkeyManager.promptForAccessibility()
-                    }
                 }
             }
         }
@@ -196,6 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startAIItem.target = self
         let startNoteItem = dictateMenu.addItem(withTitle: "Start / Stop Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
         startNoteItem.target = self
+        let pasteLastItem = dictateMenu.addItem(withTitle: "Paste Last Transcript", action: #selector(menuPasteLastTranscript), keyEquivalent: "")
+        pasteLastItem.target = self
         let cancelItem = dictateMenu.addItem(withTitle: "Cancel Recording", action: #selector(menuCancelDictation), keyEquivalent: "")
         cancelItem.target = self
         dictateMenu.addItem(.separator())
@@ -210,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let modelsMenuItem = NSMenuItem()
         mainMenu.addItem(modelsMenuItem)
         let modelsMenu = NSMenu(title: "Models")
-        let openModelsItem = modelsMenu.addItem(withTitle: "Manage Models…", action: #selector(menuOpenModels), keyEquivalent: "2")
+        let openModelsItem = modelsMenu.addItem(withTitle: "Manage Models…", action: #selector(menuOpenModels), keyEquivalent: "m")
         openModelsItem.target = self
         let revealModelItem = modelsMenu.addItem(withTitle: "Reveal Active Model in Finder", action: #selector(menuRevealActiveModel), keyEquivalent: "")
         revealModelItem.target = self
@@ -222,8 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let aiMenu = NSMenu(title: "AI")
         let openAIItem = aiMenu.addItem(withTitle: "AI Post-Processing…", action: #selector(menuOpenAI), keyEquivalent: "3")
         openAIItem.target = self
-        let openStylesItem = aiMenu.addItem(withTitle: "Custom Styles…", action: #selector(menuOpenCustomStyles), keyEquivalent: "6")
+        let openStylesItem = aiMenu.addItem(withTitle: "Custom Styles…", action: #selector(menuOpenCustomStyles), keyEquivalent: "4")
         openStylesItem.target = self
+        let openDictItem = aiMenu.addItem(withTitle: "Dictionary & Snippets…", action: #selector(menuOpenDictionary), keyEquivalent: "5")
+        openDictItem.target = self
         aiMenu.addItem(.separator())
         for provider in AIProviderKind.allCases {
             let pItem = aiMenu.addItem(withTitle: "Use \(provider.displayName)", action: #selector(menuSelectAIProvider(_:)), keyEquivalent: "")
@@ -236,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let notetakerMenuItem = NSMenuItem()
         mainMenu.addItem(notetakerMenuItem)
         let notetakerMenu = NSMenu(title: "Notetaker")
-        let openNotesTabItem = notetakerMenu.addItem(withTitle: "Open Notetaker…", action: #selector(menuOpenNotetaker), keyEquivalent: "5")
+        let openNotesTabItem = notetakerMenu.addItem(withTitle: "Open Notetaker…", action: #selector(menuOpenNotetaker), keyEquivalent: "2")
         openNotesTabItem.target = self
         let toggleNoteMenuItem = notetakerMenu.addItem(withTitle: "Use / Toggle Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
         toggleNoteMenuItem.target = self
@@ -250,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let transcribeMenuItem = NSMenuItem()
         mainMenu.addItem(transcribeMenuItem)
         let transcribeMenu = NSMenu(title: "Transcribe")
-        let fileTabItem = transcribeMenu.addItem(withTitle: "Transcribe Audio File…", action: #selector(menuOpenTranscribeFile), keyEquivalent: "o")
+        let fileTabItem = transcribeMenu.addItem(withTitle: "Transcribe Audio File…", action: #selector(menuOpenTranscribeFile), keyEquivalent: "6")
         fileTabItem.target = self
         transcribeMenuItem.submenu = transcribeMenu
 
@@ -258,18 +266,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let historyMenuItem = NSMenuItem()
         mainMenu.addItem(historyMenuItem)
         let historyMenu = NSMenu(title: "History")
-        let historyTabItem = historyMenu.addItem(withTitle: "Open History", action: #selector(menuOpenHistory), keyEquivalent: "4")
+        let historyTabItem = historyMenu.addItem(withTitle: "Open History", action: #selector(menuOpenHistory), keyEquivalent: "7")
         historyTabItem.target = self
         let revealRecsItem = historyMenu.addItem(withTitle: "Reveal Recordings Folder", action: #selector(menuRevealRecordings), keyEquivalent: "")
         revealRecsItem.target = self
         historyMenuItem.submenu = historyMenu
 
-        // 6. Settings Menu
+        // 8. Settings Menu
         let settingsMenuItem = NSMenuItem()
         mainMenu.addItem(settingsMenuItem)
         let settingsMenu = NSMenu(title: "Settings")
+        let generalItem = settingsMenu.addItem(withTitle: "General…", action: #selector(menuOpenSettings), keyEquivalent: "1")
+        generalItem.target = self
         let openSettingsItem = settingsMenu.addItem(withTitle: "Open Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
         openSettingsItem.target = self
+        let searchSettingsItem = settingsMenu.addItem(withTitle: "Search Settings…", action: #selector(menuFocusSettingsSearch), keyEquivalent: "f")
+        searchSettingsItem.target = self
         let themeSubItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
         let themeMenu = NSMenu(title: "Theme")
         for theme in AppTheme.allCases {
@@ -293,6 +305,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenHistory() { openMainWindow(tab: 4) }
     @objc private func menuOpenNotetaker() { openMainWindow(tab: 5) }
     @objc private func menuOpenCustomStyles() { openMainWindow(tab: 6) }
+    @objc private func menuOpenDictionary() { openMainWindow(tab: 7) }
+    @objc private func menuFocusSettingsSearch() {
+        openMainWindow(tab: navigation.selectedTab)
+        NotificationCenter.default.post(name: Notification.Name("WhiteDictateFocusSettingsSearch"), object: nil)
+    }
+    @objc private func menuPasteLastTranscript() {
+        coordinator.pasteLastTranscript()
+    }
 
     @objc private func menuToggleDictation() {
         coordinator.toggleOrStartManual()
@@ -376,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsStore: settingsStore,
             historyStore: historyStore,
             hotkeyManager: hotkeyManager,
+            modelManager: modelManager,
             coordinator: coordinator,
             updateManager: updateManager,
             onOpenSettings: { [weak self] tab in
@@ -502,6 +523,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: win, queue: .main, using: saveBlock)
         NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: win, queue: .main, using: saveBlock)
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: win, queue: .main, using: closeBlock)
+    }
+
+    private func openAccessibilityGuide() {
+        menuBarPanel?.close()
+        if accessibilityGuideController == nil {
+            accessibilityGuideController = AccessibilityGuideWindowController(
+                settingsStore: settingsStore,
+                hotkeyManager: hotkeyManager
+            )
+        }
+        accessibilityGuideController?.show()
     }
 }
 

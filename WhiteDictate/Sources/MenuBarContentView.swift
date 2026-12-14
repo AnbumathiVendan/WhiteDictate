@@ -6,6 +6,10 @@ final class MenuBarLocalState: ObservableObject {
     @Published var copiedEntryID: Int64?
     @Published var hoveredEntryID: Int64?
     @Published var showMicPicker: Bool = false
+    @Published var showModelPicker: Bool = false
+    @Published var showAIPicker: Bool = false
+    @Published var showLanguagePicker: Bool = false
+    @Published var showTranslatePicker: Bool = false
     @Published var inputDevices: [AudioInputDevice] = AudioDeviceHelper.listInputDevices()
 }
 
@@ -13,6 +17,7 @@ struct MenuBarContentView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var historyStore: HistoryStore
     @ObservedObject var hotkeyManager: HotkeyManager
+    @ObservedObject var modelManager: ModelManager
     @ObservedObject var coordinator: DictationCoordinator
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject private var localState = MenuBarLocalState()
@@ -33,6 +38,14 @@ struct MenuBarContentView: View {
         ThemePalette(isDark: isDark)
     }
 
+    private var userAccent: Color {
+        ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
+    private var userAccentFg: Color {
+        ThemePalette.accentForeground(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             headerSection
@@ -40,6 +53,24 @@ struct MenuBarContentView: View {
             quickLaunchRow
 
             aiStatusStrip
+
+            quickAppearanceStrip
+
+            if localState.showModelPicker {
+                modelPickerDrawer
+            }
+
+            if localState.showAIPicker {
+                aiPickerDrawer
+            }
+
+            if localState.showLanguagePicker {
+                languagePickerDrawer
+            }
+
+            if localState.showTranslatePicker {
+                translatePickerDrawer
+            }
 
             if localState.showMicPicker {
                 micPickerDrawer
@@ -62,7 +93,7 @@ struct MenuBarContentView: View {
             footerActions
         }
         .padding(14)
-        .frame(width: 392)
+        .frame(width: 436)
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -78,6 +109,10 @@ struct MenuBarContentView: View {
         .preferredColorScheme(isDark ? .dark : .light)
         .onDisappear {
             localState.showMicPicker = false
+            localState.showModelPicker = false
+            localState.showAIPicker = false
+            localState.showLanguagePicker = false
+            localState.showTranslatePicker = false
         }
     }
 
@@ -111,23 +146,62 @@ struct MenuBarContentView: View {
                 } label: {
                     Text("Update v\(info.version)")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(userAccentFg)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(Capsule(style: .continuous).fill(Color(red: 0.22, green: 0.56, blue: 1.0)))
+                        .background(Capsule(style: .continuous).fill(userAccent))
                 }
                 .buttonStyle(.plain)
                 .help("Download & install v\(info.version)")
             } else if case .downloading = updateManager.status {
                 Text("Updating…")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color(red: 0.22, green: 0.56, blue: 1.0))
+                    .foregroundStyle(userAccent)
             } else if case .installing = updateManager.status {
                 Text("Restarting…")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color(red: 0.22, green: 0.56, blue: 1.0))
+                    .foregroundStyle(userAccent)
+            } else {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        localState.showModelPicker.toggle()
+                        if localState.showModelPicker {
+                            localState.showMicPicker = false
+                            localState.showAIPicker = false
+                            localState.showLanguagePicker = false
+                            localState.showTranslatePicker = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(modelManager.activeModelDisplayName == "No model installed" ? Color.orange : userAccent)
+                            .frame(width: 6, height: 6)
+                        Text(modelManager.activeModelDisplayName)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: localState.showModelPicker ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: 184)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(localState.showModelPicker ? palette.cardHoverBackground : palette.cardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(palette.divider, lineWidth: 1)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Switch active model (\(modelManager.activeModelDisplayName))")
             }
         }
     }
@@ -197,7 +271,7 @@ struct MenuBarContentView: View {
                 .padding(.horizontal, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(recAI ? Color(red: 0.22, green: 0.56, blue: 1.0).opacity(0.25) : palette.cardBackground)
+                        .fill(recAI ? userAccent.opacity(0.25) : palette.cardBackground)
                         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
                 )
             }
@@ -252,34 +326,55 @@ struct MenuBarContentView: View {
         let p = settingsStore.settings.aiProvider
         return HStack(spacing: 6) {
             Button {
-                onOpenSettings(2)
+                withAnimation(.easeOut(duration: 0.16)) {
+                    localState.showAIPicker.toggle()
+                    if localState.showAIPicker {
+                        localState.showMicPicker = false
+                        localState.showModelPicker = false
+                        localState.showLanguagePicker = false
+                        localState.showTranslatePicker = false
+                    }
+                }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(p == .off ? palette.secondaryText : Color(red: 0.22, green: 0.56, blue: 1.0))
+                        .foregroundStyle(p == .off ? palette.secondaryText : userAccent)
                     Text(p == .off ? "AI: Off" : "AI: \(p.shortName)")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.primaryText)
                         .lineLimit(1)
+                    Image(systemName: localState.showAIPicker ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Capsule(style: .continuous).fill(palette.cardBackground))
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(localState.showAIPicker ? userAccent.opacity(isDark ? 0.22 : 0.14) : palette.cardBackground)
+                        .overlay(Capsule(style: .continuous).strokeBorder(localState.showAIPicker ? userAccent.opacity(0.45) : Color.clear, lineWidth: 1))
+                )
             }
             .buttonStyle(.plain)
-            .help("Configure AI Post-Processing")
+            .help("Switch AI Post-Processing Provider")
 
             Button {
                 localState.inputDevices = AudioDeviceHelper.listInputDevices()
                 withAnimation(.easeOut(duration: 0.16)) {
                     localState.showMicPicker.toggle()
+                    if localState.showMicPicker {
+                        localState.showAIPicker = false
+                        localState.showModelPicker = false
+                        localState.showLanguagePicker = false
+                        localState.showTranslatePicker = false
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "mic.fill")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(localState.showMicPicker ? Color(red: 0.22, green: 0.56, blue: 1.0) : palette.secondaryText)
+                        .foregroundStyle(localState.showMicPicker ? userAccent : palette.secondaryText)
                     Text(activeMicDisplayName)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.primaryText)
@@ -294,10 +389,10 @@ struct MenuBarContentView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(localState.showMicPicker ? Color(red: 0.22, green: 0.56, blue: 1.0).opacity(isDark ? 0.22 : 0.14) : palette.cardBackground)
+                        .fill(localState.showMicPicker ? userAccent.opacity(isDark ? 0.22 : 0.14) : palette.cardBackground)
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(localState.showMicPicker ? Color(red: 0.22, green: 0.56, blue: 1.0).opacity(0.45) : Color.clear, lineWidth: 1)
+                                .strokeBorder(localState.showMicPicker ? userAccent.opacity(0.45) : Color.clear, lineWidth: 1)
                         )
                 )
                 .contentShape(Capsule())
@@ -326,6 +421,308 @@ struct MenuBarContentView: View {
             .buttonStyle(.plain)
             .help("Open Notetaker")
         }
+    }
+
+    private var activeLanguageName: String {
+        DictationLanguageOption.presets.first(where: { $0.code == settingsStore.settings.dictationLanguageCode })?.name ?? "Auto-Detect"
+    }
+
+    private var activeTranslationLabel: String {
+        let code = settingsStore.settings.translationTargetLanguageCode
+        if code == "same" || code.isEmpty { return "Translate: Off" }
+        let name = DictationLanguageOption.translationTargets.first(where: { $0.code == code })?.name ?? code.uppercased()
+        return "→ \(name)"
+    }
+
+    private var quickAppearanceStrip: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                ForEach(OverlayPopupStyle.allCases) { style in
+                    let selected = settingsStore.settings.overlayPopupStyle == style
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            settingsStore.settings.overlayPopupStyle = style
+                        }
+                    } label: {
+                        Text(style.shortName)
+                            .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? userAccentFg : palette.secondaryText)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(selected ? userAccent : Color.clear)
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(Capsule(style: .continuous).fill(palette.cardBackground))
+            .help("Switch Dictation Popup Style")
+
+            if modelManager.isActiveModelMultilingual {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        localState.showLanguagePicker.toggle()
+                        if localState.showLanguagePicker {
+                            localState.showAIPicker = false
+                            localState.showMicPicker = false
+                            localState.showModelPicker = false
+                            localState.showTranslatePicker = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(localState.showLanguagePicker ? userAccent : palette.secondaryText)
+                        Text(activeLanguageName)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: localState.showLanguagePicker ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(localState.showLanguagePicker ? userAccent.opacity(isDark ? 0.22 : 0.14) : palette.cardBackground)
+                            .overlay(Capsule(style: .continuous).strokeBorder(localState.showLanguagePicker ? userAccent.opacity(0.45) : Color.clear, lineWidth: 1))
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Switch Spoken Language")
+            }
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    localState.showTranslatePicker.toggle()
+                    if localState.showTranslatePicker {
+                        localState.showAIPicker = false
+                        localState.showMicPicker = false
+                        localState.showModelPicker = false
+                        localState.showLanguagePicker = false
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "character.bubble")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(settingsStore.settings.translationTargetLanguageCode != "same" ? userAccent : palette.secondaryText)
+                    Text(activeTranslationLabel)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: localState.showTranslatePicker ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .fixedSize(horizontal: true, vertical: false)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(localState.showTranslatePicker ? userAccent.opacity(isDark ? 0.22 : 0.14) : palette.cardBackground)
+                        .overlay(Capsule(style: .continuous).strokeBorder(localState.showTranslatePicker ? userAccent.opacity(0.45) : Color.clear, lineWidth: 1))
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Translate Output Language")
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var aiPickerDrawer: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("SELECT AI PROVIDER")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(palette.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
+
+            ForEach(AIProviderKind.allCases) { provider in
+                let disabled = (provider == .appleIntelligence && !TextCleanup.isAppleIntelligenceAvailable)
+                if !disabled {
+                    micOptionRow(title: provider.displayName, isSelected: settingsStore.settings.aiProvider == provider) {
+                        settingsStore.settings.aiProvider = provider
+                        settingsStore.settings.appleIntelligenceCleanup = (provider == .appleIntelligence)
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.showAIPicker = false
+                        }
+                    }
+                }
+            }
+
+            Divider().opacity(0.35).padding(.vertical, 2)
+
+            Button {
+                localState.showAIPicker = false
+                onOpenSettings(2)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11))
+                    Text("Configure AI & Keys…")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                }
+                .foregroundStyle(userAccent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var languagePickerDrawer: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 2)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("SPOKEN LANGUAGE")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(palette.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
+
+            LazyVGrid(columns: columns, spacing: 3) {
+                ForEach(DictationLanguageOption.presets) { lang in
+                    micOptionRow(title: lang.name, isSelected: settingsStore.settings.dictationLanguageCode == lang.code, compact: true) {
+                        settingsStore.settings.dictationLanguageCode = lang.code
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.showLanguagePicker = false
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var translatePickerDrawer: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 2)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("TRANSLATE OUTPUT TO")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(palette.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
+
+            LazyVGrid(columns: columns, spacing: 3) {
+                ForEach(DictationLanguageOption.translationTargets) { lang in
+                    let label = lang.code == "same" ? "Off (Same Language)" : lang.name
+                    micOptionRow(title: label, isSelected: settingsStore.settings.translationTargetLanguageCode == lang.code, compact: true) {
+                        settingsStore.settings.translationTargetLanguageCode = lang.code
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.showTranslatePicker = false
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var modelPickerDrawer: some View {
+        let installed = modelManager.installedCatalogModels
+        let customs = modelManager.installedCustomModels
+
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("SELECT DICTATION MODEL")
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(palette.secondaryText)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 2)
+
+            ForEach(installed) { model in
+                micOptionRow(title: model.name, isSelected: modelManager.isActive(model)) {
+                    modelManager.activateModel(model)
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        localState.showModelPicker = false
+                    }
+                }
+            }
+
+            micOptionRow(title: "Apple Built-in Speech (macOS)", isSelected: modelManager.isAppleSpeechActive) {
+                modelManager.activateAppleSpeech()
+                withAnimation(.easeOut(duration: 0.14)) {
+                    localState.showModelPicker = false
+                }
+            }
+
+            ForEach(customs) { custom in
+                micOptionRow(title: custom.name, isSelected: settingsStore.settings.modelPath == custom.url.path) {
+                    modelManager.activateCustomFile(custom.url)
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        localState.showModelPicker = false
+                    }
+                }
+            }
+
+            Divider().opacity(0.35).padding(.vertical, 2)
+
+            Button {
+                localState.showModelPicker = false
+                onOpenSettings(1)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 11))
+                    Text("Manage Models…")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                }
+                .foregroundStyle(userAccent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var micPickerDrawer: some View {
@@ -363,21 +760,21 @@ struct MenuBarContentView: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
-    private func micOptionRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func micOptionRow(title: String, isSelected: Bool, compact: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 6 : 8) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(isSelected ? Color(red: 0.22, green: 0.56, blue: 1.0) : palette.secondaryText)
+                    .font(.system(size: compact ? 11 : 12))
+                    .foregroundStyle(isSelected ? userAccent : palette.secondaryText)
                 Text(title)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: compact ? 11 : 11.5, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(palette.primaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, compact ? 6 : 8)
+            .padding(.vertical, compact ? 4 : 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -523,35 +920,33 @@ struct MenuBarContentView: View {
 
     private var footerActions: some View {
         HStack(spacing: 8) {
-            footerIconButton(icon: "gearshape", color: palette.primaryText.opacity(0.85), help: "General…") {
+            Button {
                 onOpenSettings(0)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Text("Settings")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(palette.primaryText.opacity(0.90))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(palette.cardBackground)
+                )
             }
-
-            footerIconButton(icon: "cpu", color: Color(red: 0.22, green: 0.56, blue: 1.0), help: "Models…") {
-                onOpenSettings(1)
-            }
-
-            footerIconButton(icon: "sparkles", color: Color(red: 0.22, green: 0.56, blue: 1.0), help: "AI Post-Processing…") {
-                onOpenSettings(2)
-            }
-
-            footerIconButton(icon: "note.text", color: Color(red: 1.0, green: 0.68, blue: 0.24), help: "Notetaker…") {
-                onOpenSettings(5)
-            }
-
-            footerIconButton(icon: "doc.badge.plus", color: Color(red: 0.22, green: 0.56, blue: 1.0), help: "Transcribe Audio File…") {
-                onOpenSettings(3)
-            }
-
-            footerIconButton(icon: "clock.arrow.circlepath", color: palette.primaryText.opacity(0.85), help: "History…") {
-                onOpenSettings(4)
-            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: .command)
+            .help("Open WhiteDictate Settings… (⌘,)")
 
             Spacer()
 
-            footerIconButton(icon: "power", color: palette.secondaryText, help: "Quit WhiteDictate") {
+            footerIconButton(icon: "power", color: palette.secondaryText, help: "Quit WhiteDictate (⌘Q)") {
                 onQuit()
             }
+            .keyboardShortcut("q", modifiers: .command)
         }
     }
 

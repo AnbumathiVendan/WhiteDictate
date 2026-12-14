@@ -38,6 +38,15 @@ final class UpdateManager: NSObject, ObservableObject {
     private static let pendingWhatsNewURLKey = "WhiteDictatePendingWhatsNewURL"
 
     private static let builtInChangelog: [String: String] = [
+        "2.0.0": """
+        • Smart App Profiles: automatically switch Normal Dictation, AI Dictation, or Custom Styles per Mac app
+        • Voice Translation Mode: dictate in one language and output in another (on-device Whisper for English or AI for any target language)
+        • New Floating Popup Styles & Accent Colors: choose Classic Card, Compact Pill, or Siri Sphere plus custom accent palette
+        • Multi-Provider AI & Backup Keys: added Groq, OpenRouter, Mistral, and DeepSeek with multi-key failover & 5-minute 429 cooldowns
+        • Apple Built-in Speech & Multilingual Presets: zero-download macOS Speech option + spoken language selector in Menu Bar & Settings
+        • Dictionary, Snippets & Paragraph Context: auto-learn manual word fixes, expand Voice Snippets, and pass preceding text context to AI
+        • Editable Markdown Notetaker, Backup Export/Import (.json), WPM & Time Saved stats, Global Search, and 6-step Welcome Guide with Privacy Policy & Shortcut Test Box
+        """,
         "1.1.2": """
         • Post-update What's New dialog showing changes right after updating
         • Direct GitHub repository link button in the title bar
@@ -118,11 +127,11 @@ final class UpdateManager: NSObject, ObservableObject {
 
         let resolvedNotes: String
         let needsRemoteFetch: Bool
-        if savedVer == version, !savedNotes.isEmpty {
-            resolvedNotes = savedNotes
-            needsRemoteFetch = false
-        } else if !builtIn.isEmpty {
+        if !builtIn.isEmpty {
             resolvedNotes = builtIn
+            needsRemoteFetch = false
+        } else if savedVer == version, !savedNotes.isEmpty {
+            resolvedNotes = savedNotes
             needsRemoteFetch = false
         } else {
             resolvedNotes = "Updated to WhiteDictate v\(norm) with improvements and bug fixes."
@@ -316,6 +325,14 @@ final class UpdateManager: NSObject, ObservableObject {
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("WhiteDictateUpdate-\(info.version)-\(UUID().uuidString.prefix(6))", isDirectory: true)
             try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: workDir.path)
+
+            guard Self.isTrustedGitHubURL(info.zipDownloadURL) else {
+                try? FileManager.default.removeItem(at: workDir)
+                throw NSError(domain: "WhiteDictate.Updater", code: 5, userInfo: [
+                    NSLocalizedDescriptionKey: "Refusing untrusted or non-HTTPS update URL."
+                ])
+            }
 
             let zipFile = workDir.appendingPathComponent("WhiteDictate.zip")
             var resolvedShaURL = info.sha256DownloadURL
@@ -336,24 +353,33 @@ final class UpdateManager: NSObject, ObservableObject {
             try FileManager.default.moveItem(at: tmpZip, to: zipFile)
             status = .downloading(0.62, info)
 
-            // Verify SHA-256 checksum if published alongside release
-            if let shaURL = resolvedShaURL {
-                let shaReq = URLRequest(url: shaURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-                let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
-                if let http = shaResp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                   let expected = String(data: shaData, encoding: .utf8)?
+            // Strictly enforce SHA-256 checksum verification before extracting or installing
+            guard let shaURL = resolvedShaURL, Self.isTrustedGitHubURL(shaURL) else {
+                try? FileManager.default.removeItem(at: workDir)
+                throw NSError(domain: "WhiteDictate.Updater", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "Release checksum (.sha256) is missing or untrusted. Update aborted for safety."
+                ])
+            }
+            let shaReq = URLRequest(url: shaURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
+            guard let shaHTTP = shaResp as? HTTPURLResponse,
+                  (200...299).contains(shaHTTP.statusCode),
+                  let expected = String(data: shaData, encoding: .utf8)?
                     .split(whereSeparator: { $0.isWhitespace })
                     .first
                     .map({ String($0).lowercased() }),
-                   expected.count == 64 {
-                    let actual = try Self.sha256Hex(of: zipFile)
-                    guard actual == expected else {
-                        try? FileManager.default.removeItem(at: workDir)
-                        throw NSError(domain: "WhiteDictate.Updater", code: 3, userInfo: [
-                            NSLocalizedDescriptionKey: "Checksum verification failed for downloaded update."
-                        ])
-                    }
-                }
+                  expected.count == 64 else {
+                try? FileManager.default.removeItem(at: workDir)
+                throw NSError(domain: "WhiteDictate.Updater", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "Could not verify release SHA-256 checksum. Update aborted for safety."
+                ])
+            }
+            let actual = try Self.sha256Hex(of: zipFile)
+            guard actual == expected else {
+                try? FileManager.default.removeItem(at: workDir)
+                throw NSError(domain: "WhiteDictate.Updater", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "Checksum verification failed for downloaded update."
+                ])
             }
             status = .downloading(0.80, info)
 
@@ -362,7 +388,8 @@ final class UpdateManager: NSObject, ObservableObject {
             try Self.runProcess(executable: "/usr/bin/ditto", arguments: ["-xk", zipFile.path, extractDir.path])
 
             guard let newAppURL = Self.locateAppBundle(inside: extractDir),
-                  FileManager.default.isExecutableFile(atPath: newAppURL.appendingPathComponent("Contents/MacOS/WhiteDictate").path) else {
+                  FileManager.default.isExecutableFile(atPath: newAppURL.appendingPathComponent("Contents/MacOS/WhiteDictate").path),
+                  Self.verifyBundleIdentifier(of: newAppURL, expected: "com.anbu.whitedictate") else {
                 try? FileManager.default.removeItem(at: workDir)
                 throw NSError(domain: "WhiteDictate.Updater", code: 4, userInfo: [
                     NSLocalizedDescriptionKey: "Downloaded archive did not contain a valid WhiteDictate.app bundle."
@@ -451,6 +478,26 @@ final class UpdateManager: NSObject, ObservableObject {
     }
 
     // MARK: - Helpers
+
+    private nonisolated static func isTrustedGitHubURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com"
+            || host == "api.github.com"
+            || host.hasSuffix(".github.com")
+            || host.hasSuffix(".githubusercontent.com")
+    }
+
+    private nonisolated static func verifyBundleIdentifier(of appURL: URL, expected: String) -> Bool {
+        let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        guard let dict = NSDictionary(contentsOf: plistURL),
+              let bundleID = dict["CFBundleIdentifier"] as? String else {
+            return false
+        }
+        return bundleID == expected
+    }
 
     private nonisolated static func shellEscape(_ s: String) -> String {
         s.replacingOccurrences(of: "\"", with: "\\\"")

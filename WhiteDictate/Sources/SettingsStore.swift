@@ -134,10 +134,38 @@ enum ModelKeepAlivePolicy: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum DictationDeliveryMode: String, Codable, CaseIterable, Identifiable {
+    case pasteOnlyPreserveClipboard
+    case copyOnly
+    case pasteAndCopy
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .pasteOnlyPreserveClipboard: return "Paste Only (Keep Clipboard)"
+        case .copyOnly: return "Copy to Clipboard Only"
+        case .pasteAndCopy: return "Paste & Copy to Clipboard"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .pasteOnlyPreserveClipboard:
+            return "Recommended: pastes directly into the active text field and restores your previous clipboard."
+        case .copyOnly:
+            return "Never auto-pastes; places the transcript on your clipboard to paste manually."
+        case .pasteAndCopy:
+            return "Pastes into the active text field and also leaves the transcript on your clipboard."
+        }
+    }
+}
+
 enum ShortcutCaptureTarget: String, CaseIterable, Identifiable {
     case dictation
     case aiDictation
     case notetaker
+    case pasteLastTranscript
     case transformClean
     case transformPrompt
     case transformCustom
@@ -149,6 +177,7 @@ enum ShortcutCaptureTarget: String, CaseIterable, Identifiable {
         case .dictation: return "Normal Dictation"
         case .aiDictation: return "AI Dictation"
         case .notetaker: return "Notetaker"
+        case .pasteLastTranscript: return "Paste Last Transcript"
         case .transformClean: return "Clean & Grammar (⌥1)"
         case .transformPrompt: return "Prompt Format (⌥2)"
         case .transformCustom: return "Custom Style (⌥3)"
@@ -186,12 +215,225 @@ struct CustomStylePreset: Codable, Identifiable, Hashable {
     ]
 }
 
+enum OverlayPopupStyle: String, Codable, CaseIterable, Identifiable {
+    case classicCard = "classic_card"
+    case compactPill = "compact_pill"
+    case siriSphere = "siri_sphere"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .classicCard: return "Classic Card"
+        case .compactPill: return "Compact Pill"
+        case .siriSphere: return "Siri Sphere"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .classicCard: return "Card"
+        case .compactPill: return "Pill"
+        case .siriSphere: return "Sphere"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .classicCard:
+            return "Full glass card with mode label, elapsed timer, waveform, and live transcript drawer."
+        case .compactPill:
+            return "Sleek minimal capsule pill with compact waveform and live transcript drawer."
+        case .siriSphere:
+            return "Minimal floating circular orb with speech-reactive pulse and live transcript drawer."
+        }
+    }
+}
+
+struct DictationLanguageOption: Identifiable, Hashable {
+    let code: String
+    let name: String
+    var id: String { code }
+
+    static let presets: [DictationLanguageOption] = [
+        DictationLanguageOption(code: "auto", name: "Auto-Detect"),
+        DictationLanguageOption(code: "en", name: "English"),
+        DictationLanguageOption(code: "es", name: "Spanish"),
+        DictationLanguageOption(code: "fr", name: "French"),
+        DictationLanguageOption(code: "de", name: "German"),
+        DictationLanguageOption(code: "hi", name: "Hindi"),
+        DictationLanguageOption(code: "ta", name: "Tamil"),
+        DictationLanguageOption(code: "zh", name: "Chinese"),
+        DictationLanguageOption(code: "ja", name: "Japanese"),
+        DictationLanguageOption(code: "ko", name: "Korean"),
+        DictationLanguageOption(code: "pt", name: "Portuguese"),
+        DictationLanguageOption(code: "it", name: "Italian"),
+        DictationLanguageOption(code: "ar", name: "Arabic"),
+    ]
+
+    static let translationTargets: [DictationLanguageOption] = [
+        DictationLanguageOption(code: "same", name: "Off (Same as Spoken)"),
+        DictationLanguageOption(code: "en", name: "English"),
+        DictationLanguageOption(code: "es", name: "Spanish"),
+        DictationLanguageOption(code: "fr", name: "French"),
+        DictationLanguageOption(code: "de", name: "German"),
+        DictationLanguageOption(code: "hi", name: "Hindi"),
+        DictationLanguageOption(code: "ta", name: "Tamil"),
+        DictationLanguageOption(code: "zh", name: "Chinese"),
+        DictationLanguageOption(code: "ja", name: "Japanese"),
+        DictationLanguageOption(code: "ko", name: "Korean"),
+        DictationLanguageOption(code: "pt", name: "Portuguese"),
+        DictationLanguageOption(code: "it", name: "Italian"),
+        DictationLanguageOption(code: "ar", name: "Arabic"),
+    ]
+}
+
+enum SmartAppAction: String, Codable, CaseIterable, Identifiable {
+    case normalDictation = "normal_dictation"
+    case aiDictation = "ai_dictation"
+    case customStyle = "custom_style"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .normalDictation: return "Normal Dictation (No AI)"
+        case .aiDictation: return "AI Dictation"
+        case .customStyle: return "Apply Custom Style"
+        }
+    }
+}
+
+struct SmartAppProfile: Codable, Identifiable, Hashable {
+    var id: UUID
+    var appName: String
+    var bundleIdentifier: String
+    var isEnabled: Bool
+    var action: SmartAppAction
+    var customStyleID: UUID?
+
+    init(
+        id: UUID = UUID(),
+        appName: String,
+        bundleIdentifier: String,
+        isEnabled: Bool = true,
+        action: SmartAppAction,
+        customStyleID: UUID? = nil
+    ) {
+        self.id = id
+        self.appName = appName
+        self.bundleIdentifier = bundleIdentifier
+        self.isEnabled = isEnabled
+        self.action = action
+        self.customStyleID = customStyleID
+    }
+
+    static let starterProfiles: [SmartAppProfile] = [
+        SmartAppProfile(
+            id: UUID(uuidString: "B2000001-0000-4000-8000-000000000001")!,
+            appName: "Apple Mail / Outlook / Spark",
+            bundleIdentifier: "com.apple.mail",
+            isEnabled: true,
+            action: .customStyle,
+            customStyleID: UUID(uuidString: "A1000001-0000-4000-8000-000000000001")
+        ),
+        SmartAppProfile(
+            id: UUID(uuidString: "B2000001-0000-4000-8000-000000000002")!,
+            appName: "Slack / Messages / WhatsApp",
+            bundleIdentifier: "com.tinyspeck.slackmacgap",
+            isEnabled: true,
+            action: .customStyle,
+            customStyleID: UUID(uuidString: "A1000001-0000-4000-8000-000000000003")
+        ),
+        SmartAppProfile(
+            id: UUID(uuidString: "B2000001-0000-4000-8000-000000000003")!,
+            appName: "Terminal / VS Code / Xcode",
+            bundleIdentifier: "com.apple.Terminal",
+            isEnabled: true,
+            action: .normalDictation
+        ),
+        SmartAppProfile(
+            id: UUID(uuidString: "B2000001-0000-4000-8000-000000000004")!,
+            appName: "Obsidian / Apple Notes / Notion",
+            bundleIdentifier: "md.obsidian",
+            isEnabled: true,
+            action: .aiDictation
+        )
+    ]
+
+    func matches(bundleID: String?, appName: String?) -> Bool {
+        let bid = (bundleID ?? "").lowercased()
+        let name = (appName ?? "").lowercased()
+        let targetBid = bundleIdentifier.lowercased()
+        if !bid.isEmpty && bid == targetBid {
+            return true
+        }
+        // Built-in group fallbacks for starter bundles
+        switch targetBid {
+        case "com.apple.mail":
+            return bid.contains("mail") || bid.contains("spark") || bid.contains("outlook") || name.contains("mail")
+        case "com.tinyspeck.slackmacgap":
+            return bid.contains("slack") || bid.contains("mobilesms") || bid.contains("whatsapp") || bid.contains("discord") || name.contains("messages")
+        case "com.apple.terminal":
+            return bid.contains("terminal") || bid.contains("iterm") || bid.contains("ghostty") || bid.contains("vscode") || bid.contains("cursor") || bid.contains("xcode")
+        case "md.obsidian":
+            return bid.contains("obsidian") || bid.contains("apple.notes") || bid.contains("notion")
+        default:
+            return !name.isEmpty && name == self.appName.lowercased()
+        }
+    }
+}
+
+struct WhiteDictateBackupPayload: Codable {
+    let version: Int
+    let exportedAt: Date
+    let customWords: [String]
+    let voiceSnippets: [VoiceSnippet]
+    let customStyles: [CustomStylePreset]
+    let activeCustomStyleID: UUID?
+    let enableSmartAppProfiles: Bool
+    let smartAppProfiles: [SmartAppProfile]
+    let aiSystemPrompt: String
+    let theme: AppTheme
+    let accentColorHex: String
+    let overlayPopupStyle: OverlayPopupStyle
+    let dictationLanguageCode: String
+    let translationTargetLanguageCode: String
+    let deliveryMode: DictationDeliveryMode
+    let activationMode: ActivationMode
+    let modelKeepAlivePolicy: ModelKeepAlivePolicy
+    let removeFillerWords: Bool
+    let autoPauseMediaWhileDictating: Bool
+    let playRecordingSounds: Bool
+}
+
+struct AccentColorPreset: Identifiable, Hashable {
+    let name: String
+    let hex: String
+    var id: String { hex }
+
+    static let presets: [AccentColorPreset] = [
+        AccentColorPreset(name: "White / Mono", hex: "MONOCHROME"),
+        AccentColorPreset(name: "Blue", hex: "#388FFF"),
+        AccentColorPreset(name: "Cyan", hex: "#14D9F0"),
+        AccentColorPreset(name: "Red", hex: "#EF4444"),
+        AccentColorPreset(name: "Yellow", hex: "#F5B81D"),
+        AccentColorPreset(name: "Green", hex: "#22C55E"),
+        AccentColorPreset(name: "Purple", hex: "#A855F7"),
+        AccentColorPreset(name: "Orange", hex: "#F97316"),
+    ]
+}
+
 enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
     case off = "off"
     case appleIntelligence = "apple_intelligence"
     case google = "google"
     case openai = "openai"
     case anthropic = "anthropic"
+    case groq = "groq"
+    case openRouter = "openrouter"
+    case mistral = "mistral"
+    case deepSeek = "deepseek"
     case local = "local"
 
     var id: String { rawValue }
@@ -203,6 +445,10 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         case .google: return "Google Gemini"
         case .openai: return "OpenAI"
         case .anthropic: return "Anthropic"
+        case .groq: return "Groq"
+        case .openRouter: return "OpenRouter"
+        case .mistral: return "Mistral AI"
+        case .deepSeek: return "DeepSeek"
         case .local: return "Local Model"
         }
     }
@@ -214,6 +460,10 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         case .google: return "Gemini"
         case .openai: return "OpenAI"
         case .anthropic: return "Claude"
+        case .groq: return "Groq"
+        case .openRouter: return "OpenRouter"
+        case .mistral: return "Mistral"
+        case .deepSeek: return "DeepSeek"
         case .local: return "Local"
         }
     }
@@ -225,14 +475,32 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         case .google: return "sparkle"
         case .openai: return "circle.hexagongrid"
         case .anthropic: return "brain.head.profile"
+        case .groq: return "bolt.fill"
+        case .openRouter: return "arrow.triangle.branch"
+        case .mistral: return "wind"
+        case .deepSeek: return "magnifyingglass.circle"
         case .local: return "desktopcomputer"
         }
     }
 
     var requiresAPIKey: Bool {
         switch self {
-        case .google, .openai, .anthropic: return true
-        case .off, .appleIntelligence, .local: return false
+        case .google, .openai, .anthropic, .groq, .openRouter, .mistral, .deepSeek:
+            return true
+        case .off, .appleIntelligence, .local:
+            return false
+        }
+    }
+
+    var openAICompatibleBaseURL: String? {
+        switch self {
+        case .openai: return "https://api.openai.com/v1"
+        case .groq: return "https://api.groq.com/openai/v1"
+        case .openRouter: return "https://openrouter.ai/api/v1"
+        case .mistral: return "https://api.mistral.ai/v1"
+        case .deepSeek: return "https://api.deepseek.com/v1"
+        case .off, .appleIntelligence, .google, .anthropic, .local:
+            return nil
         }
     }
 
@@ -243,6 +511,10 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
         case .google: return "gemini-flash-lite-latest"
         case .openai: return "gpt-4.1-mini"
         case .anthropic: return "claude-sonnet-4-0"
+        case .groq: return "llama-3.3-70b-versatile"
+        case .openRouter: return "google/gemini-2.5-flash"
+        case .mistral: return "mistral-small-latest"
+        case .deepSeek: return "deepseek-chat"
         case .local: return "llama3.2"
         }
     }
@@ -269,6 +541,14 @@ enum AIProviderKind: String, Codable, CaseIterable, Identifiable {
             return ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o"]
         case .anthropic:
             return ["claude-sonnet-4-0", "claude-3-5-haiku-latest", "claude-3-7-sonnet-latest"]
+        case .groq:
+            return ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "meta-llama/llama-4-scout-17b-16e-instruct"]
+        case .openRouter:
+            return ["google/gemini-2.5-flash", "openai/gpt-4.1-mini", "anthropic/claude-sonnet-4", "meta-llama/llama-3.3-70b-instruct"]
+        case .mistral:
+            return ["mistral-small-latest", "mistral-medium-latest", "mistral-large-latest", "open-mistral-nemo"]
+        case .deepSeek:
+            return ["deepseek-chat", "deepseek-reasoner"]
         case .local:
             return ["llama3.2", "qwen2.5:7b", "gemma3:4b", "mistral"]
         }
@@ -333,6 +613,20 @@ struct AppSettings: Codable {
     var activeCustomStyleID: UUID?
     var modelKeepAlivePolicy: ModelKeepAlivePolicy
     var playRecordingSounds: Bool
+    var aiUseParagraphContext: Bool
+    var autoSuggestCustomWordsOnEdit: Bool
+    var deliveryMode: DictationDeliveryMode
+    var pasteLastHotkeyKeyCode: UInt16
+    var pasteLastHotkeyModifiers: UInt64
+    var overlayPopupStyle: OverlayPopupStyle
+    var accentColorHex: String
+    var dictationLanguageCode: String
+    var autoFailoverAIWithoutAsking: Bool
+    var hasAcceptedPrivacyPolicy: Bool
+    var privacyAcceptedAt: Date?
+    var translationTargetLanguageCode: String
+    var enableSmartAppProfiles: Bool
+    var smartAppProfiles: [SmartAppProfile]
 
     enum CodingKeys: String, CodingKey {
         case modelPath, hotkeyKeyCode, hotkeyModifiers, aiHotkeyKeyCode, aiHotkeyModifiers
@@ -348,6 +642,11 @@ struct AppSettings: Codable {
         case transformPromptHotkeyKeyCode, transformPromptHotkeyModifiers
         case transformCustomHotkeyKeyCode, transformCustomHotkeyModifiers
         case customStyles, activeCustomStyleID, modelKeepAlivePolicy, playRecordingSounds
+        case aiUseParagraphContext, autoSuggestCustomWordsOnEdit
+        case deliveryMode, pasteLastHotkeyKeyCode, pasteLastHotkeyModifiers
+        case overlayPopupStyle, accentColorHex, dictationLanguageCode, autoFailoverAIWithoutAsking
+        case hasAcceptedPrivacyPolicy, privacyAcceptedAt
+        case translationTargetLanguageCode, enableSmartAppProfiles, smartAppProfiles
     }
 
     init(
@@ -393,7 +692,21 @@ struct AppSettings: Codable {
         customStyles: [CustomStylePreset] = CustomStylePreset.starterStyles,
         activeCustomStyleID: UUID? = CustomStylePreset.starterStyles.first?.id,
         modelKeepAlivePolicy: ModelKeepAlivePolicy = .oneMinute,
-        playRecordingSounds: Bool = true
+        playRecordingSounds: Bool = true,
+        aiUseParagraphContext: Bool = true,
+        autoSuggestCustomWordsOnEdit: Bool = true,
+        deliveryMode: DictationDeliveryMode = .pasteOnlyPreserveClipboard,
+        pasteLastHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_V),
+        pasteLastHotkeyModifiers: UInt64 = CGEventFlags([.maskShift, .maskAlternate]).rawValue,
+        overlayPopupStyle: OverlayPopupStyle = .classicCard,
+        accentColorHex: String = "#388FFF",
+        dictationLanguageCode: String = "auto",
+        autoFailoverAIWithoutAsking: Bool = false,
+        hasAcceptedPrivacyPolicy: Bool = false,
+        privacyAcceptedAt: Date? = nil,
+        translationTargetLanguageCode: String = "same",
+        enableSmartAppProfiles: Bool = false,
+        smartAppProfiles: [SmartAppProfile] = SmartAppProfile.starterProfiles
     ) {
         self.modelPath = modelPath
         self.hotkeyKeyCode = hotkeyKeyCode
@@ -438,6 +751,20 @@ struct AppSettings: Codable {
         self.activeCustomStyleID = activeCustomStyleID
         self.modelKeepAlivePolicy = modelKeepAlivePolicy
         self.playRecordingSounds = playRecordingSounds
+        self.aiUseParagraphContext = aiUseParagraphContext
+        self.autoSuggestCustomWordsOnEdit = autoSuggestCustomWordsOnEdit
+        self.deliveryMode = deliveryMode
+        self.pasteLastHotkeyKeyCode = pasteLastHotkeyKeyCode
+        self.pasteLastHotkeyModifiers = pasteLastHotkeyModifiers
+        self.overlayPopupStyle = overlayPopupStyle
+        self.accentColorHex = accentColorHex
+        self.dictationLanguageCode = dictationLanguageCode
+        self.autoFailoverAIWithoutAsking = autoFailoverAIWithoutAsking
+        self.hasAcceptedPrivacyPolicy = hasAcceptedPrivacyPolicy
+        self.privacyAcceptedAt = privacyAcceptedAt
+        self.translationTargetLanguageCode = translationTargetLanguageCode
+        self.enableSmartAppProfiles = enableSmartAppProfiles
+        self.smartAppProfiles = smartAppProfiles
     }
 
     init(from decoder: Decoder) throws {
@@ -466,9 +793,18 @@ struct AppSettings: Codable {
            savedGoogle.hasPrefix("gemini-1.") || savedGoogle.hasPrefix("gemini-2.") || savedGoogle == "gemini-pro" {
             decodedModels[AIProviderKind.google.rawValue] = AIProviderKind.google.defaultModel
         }
+        if let savedGroq = decodedModels[AIProviderKind.groq.rawValue],
+           !AIPostProcessor.isRelevantChatModel(savedGroq, provider: .groq) {
+            decodedModels[AIProviderKind.groq.rawValue] = AIProviderKind.groq.defaultModel
+        }
         aiModelByProvider = decodedModels
         aiLocalBaseURL = try c.decodeIfPresent(String.self, forKey: .aiLocalBaseURL) ?? "http://localhost:11434/v1"
-        aiSystemPrompt = try c.decodeIfPresent(String.self, forKey: .aiSystemPrompt) ?? AppSettings.defaultAIPrompt
+        let decodedPrompt = try c.decodeIfPresent(String.self, forKey: .aiSystemPrompt) ?? AppSettings.defaultAIPrompt
+        if decodedPrompt.trimmingCharacters(in: .whitespacesAndNewlines) == AppSettings.previousDefaultAIPrompt.trimmingCharacters(in: .whitespacesAndNewlines) {
+            aiSystemPrompt = AppSettings.defaultAIPrompt
+        } else {
+            aiSystemPrompt = decodedPrompt
+        }
         aiIncludeCustomWordsInPrompt = try c.decodeIfPresent(Bool.self, forKey: .aiIncludeCustomWordsInPrompt) ?? true
         notetakerFolderPath = try c.decodeIfPresent(String.self, forKey: .notetakerFolderPath) ?? ""
         notetakerHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .notetakerHotkeyKeyCode) ?? UInt16(kVK_ANSI_N)
@@ -492,6 +828,24 @@ struct AppSettings: Codable {
         activeCustomStyleID = decodedActiveID ?? customStyles.first?.id
         modelKeepAlivePolicy = try c.decodeIfPresent(ModelKeepAlivePolicy.self, forKey: .modelKeepAlivePolicy) ?? .oneMinute
         playRecordingSounds = try c.decodeIfPresent(Bool.self, forKey: .playRecordingSounds) ?? true
+        aiUseParagraphContext = try c.decodeIfPresent(Bool.self, forKey: .aiUseParagraphContext) ?? true
+        autoSuggestCustomWordsOnEdit = try c.decodeIfPresent(Bool.self, forKey: .autoSuggestCustomWordsOnEdit) ?? true
+        if let decodedDelivery = try c.decodeIfPresent(DictationDeliveryMode.self, forKey: .deliveryMode) {
+            deliveryMode = decodedDelivery
+        } else {
+            deliveryMode = autoPaste ? .pasteOnlyPreserveClipboard : .copyOnly
+        }
+        pasteLastHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .pasteLastHotkeyKeyCode) ?? UInt16(kVK_ANSI_V)
+        pasteLastHotkeyModifiers = try c.decodeIfPresent(UInt64.self, forKey: .pasteLastHotkeyModifiers) ?? CGEventFlags([.maskShift, .maskAlternate]).rawValue
+        overlayPopupStyle = try c.decodeIfPresent(OverlayPopupStyle.self, forKey: .overlayPopupStyle) ?? .classicCard
+        accentColorHex = try c.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "#388FFF"
+        dictationLanguageCode = try c.decodeIfPresent(String.self, forKey: .dictationLanguageCode) ?? "auto"
+        autoFailoverAIWithoutAsking = try c.decodeIfPresent(Bool.self, forKey: .autoFailoverAIWithoutAsking) ?? false
+        hasAcceptedPrivacyPolicy = try c.decodeIfPresent(Bool.self, forKey: .hasAcceptedPrivacyPolicy) ?? false
+        privacyAcceptedAt = try c.decodeIfPresent(Date.self, forKey: .privacyAcceptedAt)
+        translationTargetLanguageCode = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguageCode) ?? "same"
+        enableSmartAppProfiles = try c.decodeIfPresent(Bool.self, forKey: .enableSmartAppProfiles) ?? false
+        smartAppProfiles = try c.decodeIfPresent([SmartAppProfile].self, forKey: .smartAppProfiles) ?? SmartAppProfile.starterProfiles
 
         if let savedAIKey = try c.decodeIfPresent(UInt16.self, forKey: .aiHotkeyKeyCode),
            let savedAIMods = try c.decodeIfPresent(UInt64.self, forKey: .aiHotkeyModifiers) {
@@ -520,7 +874,7 @@ struct AppSettings: Codable {
         }
     }
 
-    static let defaultAIPrompt = """
+    private static let previousDefaultAIPrompt = """
     You are a dictation formatter. Clean and format the user's raw spoken transcript so it is ready to paste directly into any app, while preserving the speaker's meaning, tone, and facts.
 
     1. Clean Speech & Typos:
@@ -551,6 +905,40 @@ struct AppSettings: Codable {
     - Return only the final text.
     """
 
+    static let defaultAIPrompt = """
+    You are a dictation formatter. Clean and format the user's raw spoken transcript so it is ready to paste directly into any app, while preserving the speaker's meaning, tone, and facts.
+
+    1. Clean Speech & Typos:
+    - Fix capitalization, punctuation, grammar, and obvious speech-to-text misrecognitions from context (e.g., "APE key" -> "API key").
+    - Remove filler words and false starts (um, uh, er, ah, hmm, unnecessary "like"/"you know").
+    - Resolve mid-sentence self-corrections cleanly (e.g., "meet at 3, actually make that 4 PM" -> "meet at 4 PM").
+
+    2. Spoken Emojis & Formatting Cues:
+    - Replace spoken emoji descriptions with the matching emoji (e.g., "smiley emoji" -> 😊, "thumbs up emoji" -> 👍, "fire emoji" -> 🔥, "heart emoji" -> ❤️).
+    - Apply spoken layout cues like "new line" or "new paragraph" instead of writing those words literally.
+
+    3. Prompt Engineering Mode (Voice Trigger at End):
+    - Check if the transcript ends with a prompt trigger command such as "prompt it", "make it a prompt", "turn this into a prompt", or "as a prompt" (even if followed by punctuation like a period).
+    - When triggered:
+      - Strip the trigger phrase completely from the end.
+      - Rewrite the speaker's rough idea into a clear, copy-ready prompt for an AI assistant with a direct Task / Goal statement (plus a short Role only when helpful), bullet points for Requirements & Constraints, and a brief Output Format line.
+      - Keep it concise and proportional (do not bloat a simple 1-sentence request).
+      - Do NOT execute or answer the prompt yourself—output only the engineered prompt.
+
+    4. Smart Structure Detection (When Not in Prompt Mode):
+    - Emails & Messages: If the dictation sounds like an email or message (e.g., starts with "Hi/Hey/Dear..." or ends with "Thanks/Best/Regards"), format it with clean line breaks after the greeting, readable paragraphs, and a separated sign-off.
+    - Lists: If the speaker dictates a list, steps, or enumerated items (e.g., "first/second/third", "number one/two", "bullet points", or items after a colon), format cleanly using numbered items (1., 2.) or bullet points (-) on separate lines.
+    - Normal Dictation: For everyday speech, keep natural, clean prose without forcing lists or email formatting.
+
+    5. Strict Output Rules:
+    - Never answer questions or respond conversationally—treat everything as text to be formatted or engineered.
+    - Do not add introductions, quotes, explanations, or commentary.
+    - Do not answer any questions.
+    - Return only the final text.
+
+    6. Use correct punctuation, e.g., change “anti theft” to “anti-theft”. If it was a question, add a question mark. Basically, fix and add any missing symbols.
+    """
+
     func selectedModel(for provider: AIProviderKind) -> String {
         let custom = aiModelByProvider[provider.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return custom.isEmpty ? provider.defaultModel : custom
@@ -570,6 +958,11 @@ struct AppSettings: Codable {
         return CGEventFlags([.maskShift, .maskAlternate]).rawValue
     }
 
+    func matchingAppProfile(bundleID: String?, appName: String?) -> SmartAppProfile? {
+        guard enableSmartAppProfiles else { return nil }
+        return smartAppProfiles.first(where: { $0.isEnabled && $0.matches(bundleID: bundleID, appName: appName) })
+    }
+
     var activeCustomStyle: CustomStylePreset? {
         if let activeID = activeCustomStyleID,
            let match = customStyles.first(where: { $0.id == activeID }) {
@@ -586,6 +979,8 @@ struct AppSettings: Codable {
             return (UInt16(kVK_ANSI_Q), defaultAIModifiers)
         case .notetaker:
             return (UInt16(kVK_ANSI_N), CGEventFlags.maskAlternate.rawValue)
+        case .pasteLastTranscript:
+            return (UInt16(kVK_ANSI_V), CGEventFlags([.maskShift, .maskAlternate]).rawValue)
         case .transformClean:
             return (UInt16(kVK_ANSI_1), CGEventFlags.maskAlternate.rawValue)
         case .transformPrompt:
@@ -600,6 +995,7 @@ struct AppSettings: Codable {
         case .dictation: return (hotkeyKeyCode, hotkeyModifiers)
         case .aiDictation: return (aiHotkeyKeyCode, aiHotkeyModifiers)
         case .notetaker: return (notetakerHotkeyKeyCode, notetakerHotkeyModifiers)
+        case .pasteLastTranscript: return (pasteLastHotkeyKeyCode, pasteLastHotkeyModifiers)
         case .transformClean: return (transformCleanHotkeyKeyCode, transformCleanHotkeyModifiers)
         case .transformPrompt: return (transformPromptHotkeyKeyCode, transformPromptHotkeyModifiers)
         case .transformCustom: return (transformCustomHotkeyKeyCode, transformCustomHotkeyModifiers)
@@ -675,6 +1071,7 @@ final class SettingsStore: ObservableObject {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("WhiteDictate", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         return dir
     }()
 
@@ -708,6 +1105,7 @@ final class SettingsStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(settings) {
             try? data.write(to: fileURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         }
     }
 
@@ -734,6 +1132,9 @@ final class SettingsStore: ObservableObject {
         case .notetaker:
             settings.notetakerHotkeyKeyCode = keyCode
             settings.notetakerHotkeyModifiers = normalizedMods
+        case .pasteLastTranscript:
+            settings.pasteLastHotkeyKeyCode = keyCode
+            settings.pasteLastHotkeyModifiers = normalizedMods
         case .transformClean:
             settings.transformCleanHotkeyKeyCode = keyCode
             settings.transformCleanHotkeyModifiers = normalizedMods
@@ -756,6 +1157,63 @@ final class SettingsStore: ObservableObject {
     func clearShortcutConflict() {
         shortcutConflictTarget = nil
         shortcutConflictMessage = nil
+    }
+
+    func exportBackupData() throws -> Data {
+        let s = settings
+        let payload = WhiteDictateBackupPayload(
+            version: 1,
+            exportedAt: Date(),
+            customWords: s.customWords,
+            voiceSnippets: s.voiceSnippets,
+            customStyles: s.customStyles,
+            activeCustomStyleID: s.activeCustomStyleID,
+            enableSmartAppProfiles: s.enableSmartAppProfiles,
+            smartAppProfiles: s.smartAppProfiles,
+            aiSystemPrompt: s.aiSystemPrompt,
+            theme: s.theme,
+            accentColorHex: s.accentColorHex,
+            overlayPopupStyle: s.overlayPopupStyle,
+            dictationLanguageCode: s.dictationLanguageCode,
+            translationTargetLanguageCode: s.translationTargetLanguageCode,
+            deliveryMode: s.deliveryMode,
+            activationMode: s.activationMode,
+            modelKeepAlivePolicy: s.modelKeepAlivePolicy,
+            removeFillerWords: s.removeFillerWords,
+            autoPauseMediaWhileDictating: s.autoPauseMediaWhileDictating,
+            playRecordingSounds: s.playRecordingSounds
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(payload)
+    }
+
+    func importBackupData(_ data: Data) throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup = try decoder.decode(WhiteDictateBackupPayload.self, from: data)
+        var s = settings
+        s.customWords = backup.customWords
+        s.voiceSnippets = backup.voiceSnippets
+        s.customStyles = backup.customStyles
+        s.activeCustomStyleID = backup.activeCustomStyleID
+        s.enableSmartAppProfiles = backup.enableSmartAppProfiles
+        s.smartAppProfiles = backup.smartAppProfiles
+        s.aiSystemPrompt = backup.aiSystemPrompt
+        s.theme = backup.theme
+        s.accentColorHex = backup.accentColorHex
+        s.overlayPopupStyle = backup.overlayPopupStyle
+        s.dictationLanguageCode = backup.dictationLanguageCode
+        s.translationTargetLanguageCode = backup.translationTargetLanguageCode
+        s.deliveryMode = backup.deliveryMode
+        s.autoPaste = (backup.deliveryMode != .copyOnly)
+        s.activationMode = backup.activationMode
+        s.modelKeepAlivePolicy = backup.modelKeepAlivePolicy
+        s.removeFillerWords = backup.removeFillerWords
+        s.autoPauseMediaWhileDictating = backup.autoPauseMediaWhileDictating
+        s.playRecordingSounds = backup.playRecordingSounds
+        settings = s
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

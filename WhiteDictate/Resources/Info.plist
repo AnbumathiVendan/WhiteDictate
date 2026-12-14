@@ -19,15 +19,17 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>5</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>WhiteDictate captures microphone audio to live-transcribe your speech locally with Parakeet.</string>
+    <string>WhiteDictate captures microphone audio to transcribe your speech locally.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>WhiteDictate uses Apple Speech Recognition when Apple Built-in Speech is selected as your dictation engine.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>
