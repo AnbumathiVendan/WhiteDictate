@@ -5,9 +5,9 @@
   "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.1.0",
   "dmg_name": "WhiteDictate-2.1.0-macOS-arm64.dmg",
   "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.dmg",
-  "dmg_size": 8939951,
+  "dmg_size": 9078655,
   "zip_name": "WhiteDictate-2.1.0-macOS-arm64.zip",
   "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.zip",
-  "zip_size": 7613885,
+  "zip_size": 7730494,
   "body": "### What's New in WhiteDictate v2.1.0\n\n- **Redesigned Workspace Home**: Spacious **Folders** and named **People** cards, drag-to-scroll carousels, search bar category + speaker filters, and drop-anywhere audio/video transcription across the entire app.\n- **Meeting Recorder & System Audio Transcriber**: Auto-detect Zoom, Google Meet, Microsoft Teams, and Discord (with per-app **Blacklist** and **Hide from Screen Share**), record app-specific audio without microphone input (lectures, YouTube, podcasts), ask AI questions live mid-meeting, and generate structured summaries.\n- **Local Speaker Separation (Sortformer v2.1) & Named People**: Identify speakers automatically as `Person 1` / `Person 2`, rename them cleanly, browse only renamed speakers under **People**, and auto-categorize interviews, lectures, voice memos, and subtitles.\n- **Full Transcript Studio & Pro Exports**: Synced audio/video timeline with `0.25\u00d7\u20133.0\u00d7` speed, accurate packet-duration handling for `.m4a` files, Side-by-Side Translation, Enter-to-send AI Transcript Chat, and export to `.srt`, `.vtt`, `.docx`, `.pdf`, `.md`, `.html`, and `.json`.\n- **Batch Queue & Watch Folder**: Drop multiple files at once for sequential transcription or point Watch Folder to an exports directory for automatic sidecar `.md` output.\n- **Dictations Archive, History Navigation & Confirmations**: Dedicated **Dictations** tab, History row click-to-highlight inside its target tab, Shift+Click multi-select, confirmation popups on all delete actions, title-bar **Back / Forward** history arrows, collapsible sidebar **Folders** & **People**, updated macOS Menu Bar, full-setup `.json` Backup/Restore (never exporting API keys), Home launch on app open, and a colorful **7-Step Welcome Guide**."
 }
