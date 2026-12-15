@@ -652,6 +652,311 @@ enum AIPostProcessor {
         )
     }
 
+    /// Answers a user's question about an ongoing or finished meeting transcript.
+    static func askMeetingQuestion(
+        _ question: String,
+        transcriptWithSpeakers: String,
+        settings: AppSettings,
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
+    ) async throws -> String {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return "" }
+        let activeProvider = providerOverride ?? settings.aiProvider
+        guard activeProvider != .off else {
+            throw NSError(domain: "WhiteDictate.MeetingAI", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Select an AI provider in the AI tab to ask live meeting questions."
+            ])
+        }
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+
+        let systemPrompt = buildSystemPrompt(
+            basePrompt: """
+            You are a helpful real-time meeting assistant for WhiteDictate.
+            Answer the user's question clearly and concisely based ONLY on the provided live meeting transcript.
+            Reference speaker names and [MM:SS] timestamps when helpful.
+            If the answer has not been discussed yet in the transcript, say so clearly instead of guessing.
+            """,
+            customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : []
+        )
+
+        let body = transcriptWithSpeakers.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userPrompt = """
+        Live Meeting Transcript so far:
+        \(body.isEmpty ? "(No speech transcribed yet.)" : body)
+
+        Question: \(q)
+        """
+
+        return try await generate(
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            provider: activeProvider,
+            model: activeModel,
+            apiKey: apiKey,
+            localBaseURL: settings.aiLocalBaseURL,
+            temperature: 0.25
+        )
+    }
+
+    /// Attempts to infer spoken names for Person 1, Person 2, etc. (returns `[1: "Name", ...]`).
+    static func inferSpeakerNames(
+        transcriptWithSpeakers: String,
+        settings: AppSettings,
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
+    ) async -> [Int32: String] {
+        let body = transcriptWithSpeakers.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeProvider = providerOverride ?? settings.aiProvider
+        guard !body.isEmpty, activeProvider != .off else { return [:] }
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+
+        let systemPrompt = """
+        Identify any speaker names that are explicitly stated in the meeting transcript (for example, "Hi, I'm Anbu" or "Thanks Priya" when addressing the speaker).
+        Return ONLY lines in the exact format:
+        Person 1: Name
+        Only include a line when you are confident of a real person's name. Do not guess or invent names. If no names are identifiable, return NONE.
+        """
+
+        guard let reply = try? await generate(
+            systemPrompt: systemPrompt,
+            userPrompt: String(body.prefix(4000)),
+            provider: activeProvider,
+            model: activeModel,
+            apiKey: apiKey,
+            localBaseURL: settings.aiLocalBaseURL,
+            temperature: 0.1
+        ) else {
+            return [:]
+        }
+
+        var map: [Int32: String] = [:]
+        for line in reply.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.lowercased().hasPrefix("person "),
+                  let colonIdx = trimmed.firstIndex(of: ":") else { continue }
+            let idPart = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 7)..<colonIdx]
+                .trimmingCharacters(in: .whitespaces)
+            let namePart = trimmed[trimmed.index(after: colonIdx)...]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let spkID = Int32(idPart),
+               spkID > 0,
+               !namePart.isEmpty,
+               namePart.caseInsensitiveCompare("none") != .orderedSame,
+               namePart.caseInsensitiveCompare("unknown") != .orderedSame {
+                map[spkID] = namePart
+            }
+        }
+        return map
+    }
+
+    /// Translates each segment individually (in batches) so side-by-side translation preserves timestamps & speakers.
+    static func translateSegments(
+        _ segments: [TranscriptSegmentItem],
+        targetLanguageName: String,
+        settings: AppSettings,
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
+    ) async throws -> [TranscriptSegmentItem] {
+        guard !segments.isEmpty else { return [] }
+        let activeProvider = providerOverride ?? settings.aiProvider
+        guard activeProvider != .off else {
+            throw AIPostProcessorError.missingAPIKey(activeProvider)
+        }
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+        let batchSize = 24
+        var translatedOutput: [TranscriptSegmentItem] = []
+
+        var start = 0
+        while start < segments.count {
+            let end = min(segments.count, start + batchSize)
+            let slice = Array(segments[start..<end])
+            let indexedInput = slice.enumerated().map { "[\($0.offset + 1)] \($0.element.text)" }.joined(separator: "\n")
+            let sysPrompt = """
+            Translate every numbered line accurately into \(targetLanguageName).
+            Preserve the exact `[N]` prefix at the start of every line, one line per input item.
+            Do not merge or skip lines and do not add commentary.
+            """
+            let reply = try await generate(
+                systemPrompt: sysPrompt,
+                userPrompt: indexedInput,
+                provider: activeProvider,
+                model: activeModel,
+                apiKey: apiKey,
+                localBaseURL: settings.aiLocalBaseURL,
+                temperature: 0.15
+            )
+
+            var parsedByNumber: [Int: String] = [:]
+            for line in reply.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("["),
+                      let closeIdx = trimmed.firstIndex(of: "]"),
+                      let num = Int(trimmed[trimmed.index(after: trimmed.startIndex)..<closeIdx]) else { continue }
+                let after = String(trimmed[trimmed.index(after: closeIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !after.isEmpty {
+                    parsedByNumber[num] = after
+                }
+            }
+
+            for (idx, seg) in slice.enumerated() {
+                let translatedText = parsedByNumber[idx + 1] ?? seg.text
+                translatedOutput.append(
+                    TranscriptSegmentItem(
+                        id: seg.id,
+                        t0Ms: seg.t0Ms,
+                        t1Ms: seg.t1Ms,
+                        speakerID: seg.speakerID,
+                        text: translatedText
+                    )
+                )
+            }
+            start = end
+        }
+        return translatedOutput
+    }
+
+    /// Produces a structured Markdown summary for any transcript document with configurable summary options.
+    static func summarizeDocument(
+        _ document: TranscriptDocument,
+        includeTimestamps: Bool = true,
+        includeSpeakers: Bool = true,
+        useSections: Bool = true,
+        useBullets: Bool = true,
+        settings: AppSettings,
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
+    ) async throws -> String {
+        let activeProvider = providerOverride ?? settings.aiProvider
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+        guard activeProvider != .off else {
+            throw AIPostProcessorError.missingAPIKey(activeProvider)
+        }
+        let transcriptBody = TranscriptFormatter.renderPlainText(
+            segments: document.segments,
+            includeTimestamps: includeTimestamps,
+            speakerNames: includeSpeakers ? document.speakerNames : [:]
+        )
+        let inputText = transcriptBody.isEmpty ? document.previewSnippet : transcriptBody
+        guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return ""
+        }
+
+        let sectionRule = useSections
+            ? "Use clear Markdown `##` section headings (such as Overview, Key Topics, Decisions, Action Items)."
+            : "Write compact flowing prose without section subheadings."
+        let bulletRule = useBullets
+            ? "Use concise bullet points (`- `) for key takeaways and action items."
+            : "Prefer clean short paragraphs instead of bullet lists."
+        let refRule = includeTimestamps || includeSpeakers
+            ? "Reference \(includeSpeakers ? "speaker names" : "")\(includeSpeakers && includeTimestamps ? " and " : "")\(includeTimestamps ? "[MM:SS] timestamps" : "") where helpful."
+            : "Focus purely on the substance."
+
+        let sysPrompt = buildSystemPrompt(
+            basePrompt: """
+            Summarize this \(document.category.displayName.lowercased()) transcript ("\(document.title)").
+            1. \(sectionRule)
+            2. \(bulletRule)
+            3. \(refRule)
+            4. Do not invent facts or reproduce the full verbatim transcript. Return only clean Markdown.
+            """,
+            customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : []
+        )
+
+        return try await generate(
+            systemPrompt: sysPrompt,
+            userPrompt: inputText,
+            provider: activeProvider,
+            model: activeModel,
+            apiKey: apiKey,
+            localBaseURL: settings.aiLocalBaseURL,
+            temperature: 0.25
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Produces a complete structured Markdown summary after a meeting finishes.
+    static func summarizeMeeting(
+        _ transcriptWithSpeakers: String,
+        meetingApp: String,
+        durationSeconds: Int,
+        speakerList: [String],
+        qaHistory: [(question: String, answer: String)],
+        settings: AppSettings,
+        apiKey: String,
+        providerOverride: AIProviderKind? = nil,
+        modelOverride: String? = nil
+    ) async throws -> (title: String, markdownBody: String) {
+        let body = transcriptWithSpeakers.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeProvider = providerOverride ?? settings.aiProvider
+        let activeModel = modelOverride ?? settings.selectedModel(for: activeProvider)
+        let mins = max(1, durationSeconds / 60)
+
+        guard activeProvider != .off, !body.isEmpty else {
+            let fallbackTitle = "\(meetingApp) Meeting Notes"
+            let md = """
+            ## Summary
+            Recorded \(mins)m session from \(meetingApp).
+
+            ## Transcript
+            \(body)
+            """
+            return (fallbackTitle, md)
+        }
+
+        let participantsLine = speakerList.isEmpty ? "Unknown" : speakerList.joined(separator: ", ")
+        let qaSection = qaHistory.isEmpty ? "" : "\n\nLive Q&A Asked During Meeting:\n" + qaHistory.map {
+            "- Q: \($0.question)\n  A: \($0.answer)"
+        }.joined(separator: "\n")
+
+        let systemPrompt = buildSystemPrompt(
+            basePrompt: """
+            You create crisp, accurate, Markdown meeting notes (Wispr Flow / Granola style).
+            Given a timestamped, speaker-attributed meeting transcript:
+            1. First line MUST be a concise Markdown H1 title: `# <Short Descriptive Title>`
+            2. Include:
+               `## Executive Summary` (3–5 clear sentences)
+               `## Key Decisions & Takeaways` (concise bullet list citing speakers & `[MM:SS]` timestamps)
+               `## Action Items` (checkbox bullets `- [ ] **Owner** — Task`, using exact speaker names when clear)
+            3. Do NOT invent facts, names, or action items not present in the transcript.
+            4. Do NOT reproduce the full verbatim transcript (the app appends the full timestamped transcript automatically below your summary).
+            """,
+            customWords: settings.aiIncludeCustomWordsInPrompt ? settings.customWords : []
+        )
+
+        let userPrompt = """
+        Meeting App: \(meetingApp)
+        Duration: \(durationSeconds)s
+        Speakers: \(participantsLine)\(qaSection)
+
+        Transcript:
+        \(body)
+        """
+
+        let generated = try await generate(
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            provider: activeProvider,
+            model: activeModel,
+            apiKey: apiKey,
+            localBaseURL: settings.aiLocalBaseURL,
+            temperature: 0.25
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let lines = generated.components(separatedBy: .newlines)
+        var title = "\(meetingApp) Meeting Notes"
+        var bodyLines = lines
+        if let first = lines.first?.trimmingCharacters(in: .whitespaces), first.hasPrefix("# ") {
+            let parsed = String(first.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !parsed.isEmpty { title = parsed }
+            bodyLines = Array(lines.dropFirst())
+        }
+        return (title, bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     static func transformSelectedText(
         _ text: String,
         mode: AITextTransformMode,

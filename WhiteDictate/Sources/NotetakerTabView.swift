@@ -334,7 +334,13 @@ struct NotetakerTabView: View {
                                     }
                                 }
                                 actionIconButton("trash", color: Color(red: 0.96, green: 0.36, blue: 0.36), help: "Delete Note") {
-                                    notetakerManager.deleteNote(note)
+                                    scrollState.pendingDelete = PendingDeleteConfirmation(
+                                        title: "Delete Note \"\(note.title)\"?",
+                                        message: "This will permanently delete \"\(note.filename)\" from your Notes folder. This cannot be undone.",
+                                        confirmLabel: "Delete"
+                                    ) {
+                                        notetakerManager.deleteNote(note)
+                                    }
                                 }
                             }
                         }
@@ -344,6 +350,7 @@ struct NotetakerTabView: View {
                                 .fill(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.35))
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
                         )
+                        .settingAnchor("note_\(note.id)", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 10)
                         }
                     }
                 }

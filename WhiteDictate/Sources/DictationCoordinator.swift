@@ -592,13 +592,15 @@ final class DictationCoordinator: ObservableObject {
         }
 
         let settings = settingsStore.settings
+        _ = settings
         historyStore.saveEntry(
             samples: draft.samples,
             durationMs: draft.durationMs,
             rawText: draft.rawText,
             finalText: editedMarkdown,
             saveAudio: settings.saveRecordings,
-            maxEntries: settings.keepLastFiveRecordings ? 5 : nil
+            sourceKind: .notetaker,
+            maxEntries: nil
         )
 
         pendingNoteDraft = nil
@@ -1304,7 +1306,8 @@ final class DictationCoordinator: ObservableObject {
             rawText: rawText,
             finalText: cleaned,
             saveAudio: settings.saveRecordings,
-            maxEntries: settings.keepLastFiveRecordings ? 5 : nil
+            sourceKind: .dictation,
+            maxEntries: nil
         )
 
         PasteService.copyAndOptionallyPaste(cleaned, deliveryMode: settings.deliveryMode) { [weak self] outcome in

@@ -1,19 +1,112 @@
 import AppKit
 import AVFoundation
 import Carbon.HIToolbox
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
 final class AppWindowNavigation: ObservableObject {
+    struct NavLocation: Equatable {
+        var tab: Int
+        var folderID: UUID?
+        var readerDocumentID: UUID?
+    }
+
     @Published var showWelcome: Bool
     @Published var selectedTab: Int
+    @Published private(set) var historyStack: [NavLocation] = []
+    @Published private(set) var historyIndex: Int = -1
+    var isNavigatingHistory: Bool = false
+
     let welcomeState = WelcomeLocalState()
     let settingsLocalState = SettingsWindowLocalState()
 
-    init(showWelcome: Bool, selectedTab: Int = 0) {
+    init(showWelcome: Bool, selectedTab: Int = 8) {
         self.showWelcome = showWelcome
         self.selectedTab = selectedTab
+        if !showWelcome {
+            self.historyStack = [NavLocation(tab: selectedTab, folderID: nil, readerDocumentID: nil)]
+            self.historyIndex = 0
+        }
+    }
+
+    var canGoBack: Bool {
+        historyIndex > 0 && historyIndex < historyStack.count
+    }
+
+    var canGoForward: Bool {
+        historyIndex >= 0 && historyIndex < historyStack.count - 1
+    }
+
+    func seedHistoryIfNeeded() {
+        guard historyStack.isEmpty else { return }
+        let current = NavLocation(
+            tab: selectedTab,
+            folderID: settingsLocalState.activeFolder?.id,
+            readerDocumentID: settingsLocalState.activeReaderDocument?.id
+        )
+        historyStack = [current]
+        historyIndex = 0
+    }
+
+    func recordLocation(_ location: NavLocation) {
+        guard !isNavigatingHistory else { return }
+        if historyStack.isEmpty || historyIndex < 0 {
+            historyStack = [location]
+            historyIndex = 0
+            return
+        }
+        if historyStack[historyIndex] == location {
+            return
+        }
+        if historyIndex < historyStack.count - 1 {
+            historyStack = Array(historyStack.prefix(historyIndex + 1))
+        }
+        historyStack.append(location)
+        if historyStack.count > 60 {
+            let trim = historyStack.count - 60
+            historyStack.removeFirst(trim)
+        }
+        historyIndex = historyStack.count - 1
+    }
+
+    func stepBack(documentStore: TranscriptDocumentStore) {
+        guard canGoBack else { return }
+        let targetIndex = historyIndex - 1
+        applyHistory(at: targetIndex, documentStore: documentStore)
+    }
+
+    func stepForward(documentStore: TranscriptDocumentStore) {
+        guard canGoForward else { return }
+        let targetIndex = historyIndex + 1
+        applyHistory(at: targetIndex, documentStore: documentStore)
+    }
+
+    private func applyHistory(at index: Int, documentStore: TranscriptDocumentStore) {
+        guard index >= 0 && index < historyStack.count else { return }
+        let loc = historyStack[index]
+        historyIndex = index
+        isNavigatingHistory = true
+        hotkeyResetIfNeeded()
+        selectedTab = loc.tab
+        settingsLocalState.activeFolder = loc.folderID.flatMap { fid in documentStore.folders.first(where: { $0.id == fid }) }
+        settingsLocalState.activeReaderDocument = loc.readerDocumentID.flatMap { did in documentStore.document(forID: did) }
+        DispatchQueue.main.async { [weak self] in
+            self?.isNavigatingHistory = false
+        }
+    }
+
+    private func hotkeyResetIfNeeded() {
+        // Keep Tab state transitions clean when hopping across views
+    }
+
+    func resetHistoryOnClose() {
+        historyStack = []
+        historyIndex = -1
+        isNavigatingHistory = false
+        settingsLocalState.activeFolder = nil
+        settingsLocalState.activeReaderDocument = nil
     }
 }
 
@@ -25,7 +118,10 @@ struct MainAppWindowView: View {
     @ObservedObject var fileTranscriber: FileTranscriber
     @ObservedObject var secretsStore: AISecretsStore
     @ObservedObject var notetakerManager: NotetakerManager
+    @ObservedObject var documentStore: TranscriptDocumentStore
     @ObservedObject var coordinator: DictationCoordinator
+    @ObservedObject var meetingCoordinator: MeetingCoordinator
+    @ObservedObject var watchFolderService: WatchFolderService
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var navigation: AppWindowNavigation
     @Environment(\.colorScheme) private var systemColorScheme
@@ -61,7 +157,9 @@ struct MainAppWindowView: View {
                     onFinish: {
                         withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
                             navigation.showWelcome = false
-                            navigation.selectedTab = 0
+                            navigation.selectedTab = 8
+                            navigation.resetHistoryOnClose()
+                            navigation.seedHistoryIfNeeded()
                         }
                     }
                 )
@@ -75,7 +173,10 @@ struct MainAppWindowView: View {
                     fileTranscriber: fileTranscriber,
                     secretsStore: secretsStore,
                     notetakerManager: notetakerManager,
+                    documentStore: documentStore,
                     coordinator: coordinator,
+                    meetingCoordinator: meetingCoordinator,
+                    watchFolderService: watchFolderService,
                     updateManager: updateManager,
                     navigation: navigation,
                     localState: navigation.settingsLocalState
@@ -93,7 +194,11 @@ struct MainAppWindowView: View {
 @MainActor
 final class HistoryAudioPlayer: NSObject, AVAudioPlayerDelegate, ObservableObject {
     @Published var playingEntryID: Int64?
+    @Published var playbackProgress: Double = 0
+    @Published var currentTimeText: String = "0:00"
+    @Published var totalTimeText: String = "0:00"
     private var player: AVAudioPlayer?
+    private var progressTimer: Timer?
 
     func togglePlayback(entryID: Int64, url: URL) {
         if playingEntryID == entryID {
@@ -105,27 +210,58 @@ final class HistoryAudioPlayer: NSObject, AVAudioPlayerDelegate, ObservableObjec
             newPlayer.delegate = self
             self.player = newPlayer
             self.playingEntryID = entryID
+            self.totalTimeText = Self.formatTime(newPlayer.duration)
+            self.currentTimeText = "0:00"
+            self.playbackProgress = 0
             newPlayer.play()
+            startTimer()
         }
     }
 
+    func seek(toFraction fraction: Double) {
+        guard let player, player.duration > 0 else { return }
+        let clamped = max(0, min(1, fraction))
+        player.currentTime = clamped * player.duration
+        playbackProgress = clamped
+        currentTimeText = Self.formatTime(player.currentTime)
+    }
+
     func stop() {
+        progressTimer?.invalidate()
+        progressTimer = nil
         player?.stop()
         player = nil
         playingEntryID = nil
+        playbackProgress = 0
+        currentTimeText = "0:00"
+        totalTimeText = "0:00"
+    }
+
+    private func startTimer() {
+        progressTimer?.invalidate()
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let p = self.player, p.duration > 0 else { return }
+                self.playbackProgress = min(1.0, max(0, p.currentTime / p.duration))
+                self.currentTimeText = Self.formatTime(p.currentTime)
+            }
+        }
+    }
+
+    private static func formatTime(_ secs: TimeInterval) -> String {
+        let s = max(0, Int(secs.rounded()))
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            self?.player = nil
-            self?.playingEntryID = nil
+            self?.stop()
         }
     }
 
     nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         Task { @MainActor [weak self] in
-            self?.player = nil
-            self?.playingEntryID = nil
+            self?.stop()
         }
     }
 }
@@ -142,7 +278,6 @@ final class SettingsWindowLocalState: ObservableObject {
     @Published var copiedHistoryEntryID: Int64?
     @Published var polishingEntryID: Int64?
     @Published var historyAIError: String?
-    @Published var showPruneConfirmAlert = false
     @Published var customURLText = ""
     @Published var settingsSearchQuery = ""
     @Published var selectedSearchIndex: Int = 0
@@ -150,12 +285,36 @@ final class SettingsWindowLocalState: ObservableObject {
     @Published var highlightedAnchor: String?
     @Published var showPrivacySheet: Bool = false
     @Published var showClearAllDataAlert: Bool = false
+    @Published var pendingDelete: PendingDeleteConfirmation?
     @Published var backupStatusMessage: String?
     @Published var backupStatusIsError: Bool = false
+    @Published var editingFileSpeakerID: Int32?
+    @Published var editingFileSpeakerDraft: String = ""
+    @Published var activeReaderDocument: TranscriptDocument?
+    @Published var activeFolder: TranscriptFolder?
+    @Published var selectedPersonFilter: String?
+    @Published var selectedFileCategory: TranscriptCategory?
+    @Published var isAddingSidebarFolder: Bool = false
+    @Published var newSidebarFolderDraft: String = ""
+    @Published var isSidebarFoldersExpanded: Bool = true
+    @Published var isSidebarPeopleExpanded: Bool = true
+    @Published var isGlobalDropTargeted: Bool = false
+    let readerState = TranscriptReaderLocalState()
     let audioHelper = HistoryAudioPlayer()
     let aiState = AITabLocalState()
     let customStylesState = CustomStylesLocalState()
     let notetakerState = NotetakerTabLocalState()
+    let transcribeLocalState = TranscribeFileLocalState()
+    let dictationsLocalState = DictationsTabLocalState()
+    let folderLocalState = FolderViewLocalState()
+    let historyMultiSelect = MultiSelectTracker<Int64>()
+    private var selectCancellable: AnyCancellable?
+
+    init() {
+        selectCancellable = historyMultiSelect.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
 }
 
 struct WindowFrostedGlassBackground: NSViewRepresentable {
@@ -333,7 +492,7 @@ struct SettingSearchItem: Identifiable {
         SettingSearchItem(id: "mute_audio", title: "Mute System Audio While Dictating", subtitle: "Silence playback during recording and unmute after", tab: 0, tabName: "General", icon: "speaker.slash", keywords: "mute silence media playback audio music"),
         SettingSearchItem(id: "sound_cues", title: "Recording Sound Cues", subtitle: "Play subtle chimes on start and stop", tab: 0, tabName: "General", icon: "bell", keywords: "sound chime tink pop cue"),
         SettingSearchItem(id: "launch_login", title: "Launch at Login", subtitle: "Start WhiteDictate automatically on sign-in", tab: 0, tabName: "General", icon: "power", keywords: "startup login autostart launch"),
-        SettingSearchItem(id: "recordings_storage", title: "WAV Recordings & Keep Last 5", subtitle: "Save audio clips, reveal folder, or prune older recordings", tab: 0, tabName: "General", icon: "waveform.path", keywords: "wav recordings clear delete folder 5"),
+        SettingSearchItem(id: "recordings_storage", title: "WAV Recordings & Audio Clips", subtitle: "Save audio clips for playback and open folder", tab: 0, tabName: "General", icon: "waveform.path", keywords: "wav recordings clear delete folder"),
         SettingSearchItem(id: "welcome_guide", title: "Welcome Setup Guide", subtitle: "Reopen onboarding walkthrough", tab: 0, tabName: "General", icon: "hand.wave", keywords: "welcome onboarding setup guide"),
         SettingSearchItem(id: "backup_restore", title: "Export & Import Backup", subtitle: "Back up or restore Custom Words, Snippets, Styles & settings (.json)", tab: 0, tabName: "General", icon: "externaldrive.badge.checkmark", keywords: "backup export import restore json dictionary snippets styles"),
         SettingSearchItem(id: "privacy_legal", title: "Privacy Policy, Security & Legal", subtitle: "Data practices, risk disclaimer, consent, and clear all local data", tab: 0, tabName: "General", icon: "lock.shield", keywords: "privacy policy legal consent risk security delete data keys"),
@@ -342,6 +501,9 @@ struct SettingSearchItem: Identifiable {
         SettingSearchItem(id: "notetaker_folder", title: "Markdown Notes Folder", subtitle: "Choose Obsidian vault or local folder for .md notes", tab: 5, tabName: "Notetaker", icon: "folder", keywords: "notetaker markdown md obsidian vault folder"),
         SettingSearchItem(id: "notetaker_hotkey", title: "Notetaker Shortcut & Mode", subtitle: "Hotkey (default ⌥N) and Hold / Tap / Smart Toggle", tab: 5, tabName: "Notetaker", icon: "note.text", keywords: "notetaker hotkey mode hold tap toggle"),
         SettingSearchItem(id: "notetaker_ai", title: "Format Saved .md Notes with AI", subtitle: "Generate Title, Summary, and Key Points", tab: 5, tabName: "Notetaker", icon: "sparkles", keywords: "notetaker ai markdown summary format"),
+        SettingSearchItem(id: "meeting_recorder", title: "Meeting Recorder & Screen Share Visibility", subtitle: "Capture Zoom/Meet/Teams/Discord audio & hide floating panel on screen share", tab: 9, tabName: "Meetings", icon: "video", keywords: "meeting record zoom meet teams discord system audio screencapturekit screen share hide qa summary"),
+        SettingSearchItem(id: "meeting_blacklist", title: "Meeting Auto-Detect Blacklist", subtitle: "Prevent specific apps from triggering automatic meeting popups", tab: 9, tabName: "Meetings", icon: "hand.raised.slash", keywords: "blacklist ignore block auto detect popup meeting discord zoom"),
+        SettingSearchItem(id: "speaker_diarization", title: "Speaker Diarization (Person 1 / Person 2)", subtitle: "Sortformer v2.1 voice separation & speaker naming", tab: 9, tabName: "Meetings", icon: "person.2.wave.2", keywords: "speaker diarization sortformer person 1 2 rename voice"),
 
         SettingSearchItem(id: "ai_provider", title: "AI Provider & Backup API Keys", subtitle: "Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral, DeepSeek, Multi-Key Failover", tab: 2, tabName: "AI", icon: "sparkles", keywords: "ai gemini openai anthropic claude groq openrouter mistral deepseek ollama lm studio key backup failover multiple"),
         SettingSearchItem(id: "ai_model", title: "AI Model & Presets", subtitle: "Choose gemini-flash-lite-latest or another model", tab: 2, tabName: "AI", icon: "cpu", keywords: "ai model flash lite llama qwen gpt claude mistral deepseek"),
@@ -358,8 +520,11 @@ struct SettingSearchItem: Identifiable {
 
         SettingSearchItem(id: "models_manage", title: "Download & Manage Dictation Models", subtitle: "Local speech models, Apple Speech, Whisper, Moonshine, custom .gguf", tab: 1, tabName: "Models", icon: "cpu", keywords: "models download parakeet whisper moonshine cohere gguf install apple"),
         SettingSearchItem(id: "apple_speech", title: "Apple Built-in Speech (macOS)", subtitle: "Use native macOS Speech Recognition with zero model download", tab: 1, tabName: "Models", icon: "apple.logo", keywords: "apple macos speech sfspeechrecognizer built in native no download"),
-        SettingSearchItem(id: "transcribe_file", title: "Transcribe Audio or Video File", subtitle: "Drop .wav, .mp3, .m4a, or .mov files to transcribe", tab: 3, tabName: "Transcribe File", icon: "doc.badge.plus", keywords: "file audio video mp3 wav m4a mov export txt"),
-        SettingSearchItem(id: "history", title: "Transcription History & Stats", subtitle: "Search past transcripts, play audio, or AI polish", tab: 4, tabName: "History", icon: "clock.arrow.circlepath", keywords: "history search playback stats words duration clear"),
+        SettingSearchItem(id: "transcribe_file", title: "Transcriptions, Batch Queue & Audio Transcriber", subtitle: "Drop audio/video files or capture system/app audio cleanly", tab: 3, tabName: "Transcriptions", icon: "doc.badge.plus", keywords: "file batch queue multi audio video mp3 wav m4a mov system app youtube lecture"),
+        SettingSearchItem(id: "subtitle_export", title: "Export Formats (.srt, .vtt, .pdf, .docx, .dote, .html)", subtitle: "Include audio timecodes and export in 11 formats", tab: 3, tabName: "Transcriptions", icon: "captions.bubble", keywords: "srt vtt subtitle pdf docx html csv json dote whitedictate timestamp timecode export markdown"),
+        SettingSearchItem(id: "watch_folder", title: "Watch Folder Auto-Transcription", subtitle: "Automatically save .md beside dropped .m4a / .mp3 / .wav files", tab: 3, tabName: "Transcriptions", icon: "folder.badge.gearshape", keywords: "watch folder auto transcribe voice memos m4a mp3 wav"),
+        SettingSearchItem(id: "dictations", title: "Dictations Archive", subtitle: "View all voice dictations separated from meetings and files", tab: 10, tabName: "Dictations", icon: "mic.fill", keywords: "dictations voice snippets playback delete multi select"),
+        SettingSearchItem(id: "history", title: "Unified Activity History", subtitle: "Browse all dictations, files, meetings, and notes across tabs", tab: 4, tabName: "History", icon: "clock.arrow.circlepath", keywords: "history search playback stats words duration clear multi select"),
     ]
 }
 
@@ -371,7 +536,10 @@ struct SettingsWindowView: View {
     @ObservedObject var fileTranscriber: FileTranscriber
     @ObservedObject var secretsStore: AISecretsStore
     @ObservedObject var notetakerManager: NotetakerManager
+    @ObservedObject var documentStore: TranscriptDocumentStore
     @ObservedObject var coordinator: DictationCoordinator
+    @ObservedObject var meetingCoordinator: MeetingCoordinator
+    @ObservedObject var watchFolderService: WatchFolderService
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject var navigation: AppWindowNavigation
     @ObservedObject var localState: SettingsWindowLocalState
@@ -395,7 +563,10 @@ struct SettingsWindowView: View {
         fileTranscriber: FileTranscriber,
         secretsStore: AISecretsStore,
         notetakerManager: NotetakerManager,
+        documentStore: TranscriptDocumentStore,
         coordinator: DictationCoordinator,
+        meetingCoordinator: MeetingCoordinator,
+        watchFolderService: WatchFolderService,
         updateManager: UpdateManager,
         navigation: AppWindowNavigation,
         localState: SettingsWindowLocalState
@@ -407,7 +578,10 @@ struct SettingsWindowView: View {
         self.fileTranscriber = fileTranscriber
         self.secretsStore = secretsStore
         self.notetakerManager = notetakerManager
+        self.documentStore = documentStore
         self.coordinator = coordinator
+        self.meetingCoordinator = meetingCoordinator
+        self.watchFolderService = watchFolderService
         self.updateManager = updateManager
         self.navigation = navigation
         self.localState = localState
@@ -450,6 +624,50 @@ struct SettingsWindowView: View {
         isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
     }
 
+    private var currentNavLocation: AppWindowNavigation.NavLocation {
+        AppWindowNavigation.NavLocation(
+            tab: navigation.selectedTab,
+            folderID: localState.activeFolder?.id,
+            readerDocumentID: localState.activeReaderDocument?.id
+        )
+    }
+
+    private var titlebarNavigationArrows: some View {
+        HStack(spacing: 4) {
+            Button {
+                navigation.stepBack(documentStore: documentStore)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(navigation.canGoBack ? primaryText.opacity(0.88) : secondaryText.opacity(0.35))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(cardFill.opacity(navigation.canGoBack ? 1.0 : 0.45))
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!navigation.canGoBack)
+            .help("Back")
+
+            Button {
+                navigation.stepForward(documentStore: documentStore)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(navigation.canGoForward ? primaryText.opacity(0.88) : secondaryText.opacity(0.35))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(cardFill.opacity(navigation.canGoForward ? 1.0 : 0.45))
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!navigation.canGoForward)
+            .help("Forward")
+        }
+    }
+
     var body: some View {
         ZStack {
             outerChromeTint
@@ -457,14 +675,34 @@ struct SettingsWindowView: View {
 
             VStack(spacing: 0) {
                 // Top titlebar strip connected seamlessly with left sidebar
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Spacer().frame(width: 72)
 
                     collapseToggleButton
 
+                    titlebarNavigationArrows
+
                     Spacer()
 
                     HStack(spacing: 8) {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                localState.activeReaderDocument = nil
+                                navigation.selectedTab = 0
+                            }
+                        } label: {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(navigation.selectedTab == 0 ? accentBlue : secondaryText)
+                                .frame(width: 26, height: 26)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(cardFill)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("General Settings")
+
                         Button {
                             if let url = URL(string: "https://github.com/AnbumathiVendan/WhiteDictate") {
                                 NSWorkspace.shared.open(url)
@@ -536,16 +774,36 @@ struct SettingsWindowView: View {
                     .padding(.bottom, 10)
                 }
             }
+
+            if localState.isGlobalDropTargeted {
+                FullWindowFileDropOverlay(
+                    title: "Drop Files to Transcribe",
+                    subtitle: "Audio & video files open directly in Transcriptions.",
+                    accent: accentBlue,
+                    isDark: isDark
+                )
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $localState.isGlobalDropTargeted) { providers in
+            handleGlobalFileDrop(providers)
         }
         .onAppear {
             localState.inputDevices = AudioDeviceHelper.listInputDevices()
             hotkeyManager.refreshTrustStatus()
+            navigation.seedHistoryIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hotkeyManager.refreshTrustStatus()
         }
         .onChange(of: navigation.selectedTab) { _, _ in
             hotkeyManager.captureTarget = nil
+            if !navigation.isNavigatingHistory {
+                localState.activeReaderDocument = nil
+                localState.activeFolder = nil
+            }
+        }
+        .onChange(of: currentNavLocation) { _, newLocation in
+            navigation.recordLocation(newLocation)
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("WhiteDictateFocusSettingsSearch"))) { _ in
             if settingsStore.settings.sidebarCollapsed {
@@ -590,18 +848,6 @@ struct SettingsWindowView: View {
         .onDisappear {
             hotkeyManager.captureTarget = nil
         }
-        .alert("Keep Only Last 5 Recordings?", isPresented: $localState.showPruneConfirmAlert) {
-            Button("Delete Older Recordings", role: .destructive) {
-                settingsStore.settings.keepLastFiveRecordings = true
-                historyStore.pruneToLatest(limit: 5)
-            }
-            Button("Cancel", role: .cancel) {
-                settingsStore.settings.keepLastFiveRecordings = false
-            }
-        } message: {
-            let extra = max(0, historyStore.entries.count - 5)
-            Text("You currently have \(historyStore.entries.count) recordings. Enabling this will permanently delete \(extra) older recording(s) and their audio files.")
-        }
         .alert("Delete All History & Saved API Keys?", isPresented: $localState.showClearAllDataAlert) {
             Button("Delete Everything", role: .destructive) {
                 audioHelper.stop()
@@ -612,6 +858,7 @@ struct SettingsWindowView: View {
         } message: {
             Text("This permanently deletes all transcription history, saved .wav audio clips, and encrypted Cloud AI API keys stored on this Mac.")
         }
+        .deleteConfirmationAlert($localState.pendingDelete)
         .sheet(isPresented: $localState.showPrivacySheet) {
             PrivacyPolicySheetView(
                 isDark: isDark,
@@ -812,15 +1059,188 @@ struct SettingsWindowView: View {
                 .padding(.bottom, 6)
             }
 
-            sidebarButton(tag: 0, title: "General", icon: "slider.horizontal.3")
-            sidebarButton(tag: 5, title: "Notetaker", icon: "note.text")
-            sidebarButton(tag: 2, title: "AI", icon: "sparkles")
-            sidebarButton(tag: 6, title: "Custom Styles", icon: "wand.and.stars")
-            sidebarButton(tag: 7, title: "Dictionary", icon: "book.closed")
-            sidebarButton(tag: 3, title: "Transcribe File", icon: "doc.badge.plus")
-            sidebarButton(tag: 4, title: "History", icon: "clock.arrow.circlepath")
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: isCollapsed ? .center : .leading, spacing: 5) {
+                    sidebarButton(tag: 8, title: "Home", icon: "house.fill")
+                    sidebarButton(tag: 3, title: "Transcriptions", icon: "doc.badge.plus")
+                    sidebarButton(tag: 9, title: "Meetings", icon: "video.fill")
+                    sidebarButton(tag: 10, title: "Dictations", icon: "mic.fill")
+                    sidebarButton(tag: 5, title: "Notetaker", icon: "note.text")
+                    sidebarButton(tag: 4, title: "History", icon: "clock.arrow.circlepath")
 
-            Spacer()
+                    Divider()
+                        .opacity(0.35)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 3)
+
+                    sidebarButton(tag: 0, title: "General", icon: "slider.horizontal.3")
+                    sidebarButton(tag: 2, title: "AI", icon: "sparkles")
+                    sidebarButton(tag: 6, title: "Custom Styles", icon: "wand.and.stars")
+                    sidebarButton(tag: 7, title: "Dictionary", icon: "book.closed")
+
+                    if !isCollapsed {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        localState.isSidebarFoldersExpanded.toggle()
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: localState.isSidebarFoldersExpanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(secondaryText)
+                                            .frame(width: 10)
+                                        Text("FOLDERS")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .tracking(0.6)
+                                            .foregroundStyle(secondaryText)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Spacer()
+                                Button {
+                                    localState.isSidebarFoldersExpanded = true
+                                    localState.isAddingSidebarFolder.toggle()
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(secondaryText)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Create Folder")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.top, 8)
+
+                            if localState.isSidebarFoldersExpanded {
+                                if localState.isAddingSidebarFolder {
+                                    HStack(spacing: 4) {
+                                        TextField("Folder…", text: $localState.newSidebarFolderDraft)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.system(size: 11))
+                                            .onSubmit {
+                                                if let created = documentStore.createFolder(name: localState.newSidebarFolderDraft) {
+                                                    localState.newSidebarFolderDraft = ""
+                                                    localState.isAddingSidebarFolder = false
+                                                    localState.activeReaderDocument = nil
+                                                    localState.activeFolder = created
+                                                }
+                                            }
+                                    }
+                                    .padding(.horizontal, 10)
+                                }
+
+                                ForEach(documentStore.folders) { folder in
+                                    let active = (localState.activeFolder?.id == folder.id && localState.activeReaderDocument == nil)
+                                    let count = documentStore.documents(inFolderID: folder.id).count
+                                        + historyStore.entries.filter { $0.folderID == folder.id && $0.documentID == nil }.count
+                                    Button {
+                                        withAnimation(.easeOut(duration: 0.14)) {
+                                            localState.activeReaderDocument = nil
+                                            localState.activeFolder = folder
+                                        }
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "folder.fill")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(active ? accentBlue : secondaryText)
+                                            Text(folder.name)
+                                                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                                .foregroundStyle(active ? primaryText : secondaryText)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text("\(count)")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(secondaryText)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(active ? accentBlue.opacity(0.18) : Color.clear)
+                                        )
+                                        .padding(.horizontal, 8)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        if !documentStore.peopleSummary.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        localState.isSidebarPeopleExpanded.toggle()
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: localState.isSidebarPeopleExpanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundStyle(secondaryText)
+                                            .frame(width: 10)
+                                        Text("PEOPLE")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .tracking(0.6)
+                                            .foregroundStyle(secondaryText)
+                                        Spacer()
+                                        Text("\(documentStore.peopleSummary.count)")
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(secondaryText.opacity(0.8))
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 14)
+                                .padding(.top, 8)
+
+                                if localState.isSidebarPeopleExpanded {
+                                    ForEach(documentStore.peopleSummary.prefix(12)) { person in
+                                        let isSelected = (localState.selectedPersonFilter?.lowercased() == person.id)
+                                        Button {
+                                            withAnimation(.easeOut(duration: 0.14)) {
+                                                localState.activeReaderDocument = nil
+                                                localState.activeFolder = nil
+                                                localState.selectedPersonFilter = isSelected ? nil : person.name
+                                                navigation.selectedTab = 8
+                                            }
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Text(person.initials)
+                                                    .font(.system(size: 9.5, weight: .bold))
+                                                    .foregroundStyle(.white)
+                                                    .frame(width: 20, height: 20)
+                                                    .background(Circle().fill(TranscriptFormatter.speakerColor(for: person.colorIndex)))
+                                                Text(person.name)
+                                                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                                    .foregroundStyle(isSelected ? primaryText : secondaryText)
+                                                    .lineLimit(1)
+                                                Spacer()
+                                                Text("\(person.count)")
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(secondaryText)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .fill(isSelected ? accentBlue.opacity(0.18) : Color.clear)
+                                            )
+                                            .padding(.horizontal, 8)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
 
             bottomModelSwitcherCard
         }
@@ -1006,9 +1426,14 @@ struct SettingsWindowView: View {
     }
 
     private func sidebarButton(tag: Int, title: String, icon: String) -> some View {
-        let active = navigation.selectedTab == tag
+        let active = (navigation.selectedTab == tag && localState.activeReaderDocument == nil && localState.activeFolder == nil)
         return Button {
             withAnimation(.easeOut(duration: 0.14)) {
+                localState.activeReaderDocument = nil
+                localState.activeFolder = nil
+                if tag != 8 {
+                    localState.selectedPersonFilter = nil
+                }
                 navigation.selectedTab = tag
             }
         } label: {
@@ -1069,8 +1494,108 @@ struct SettingsWindowView: View {
     private var mainContent: some View {
         if !localState.settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             settingsSearchResultsView
+        } else if let readerDoc = localState.activeReaderDocument {
+            TranscriptReaderView(
+                initialDocument: readerDoc,
+                documentStore: documentStore,
+                settingsStore: settingsStore,
+                secretsStore: secretsStore,
+                localState: localState.readerState,
+                playerController: localState.readerState.playerController,
+                onBack: {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        localState.activeReaderDocument = nil
+                    }
+                }
+            )
+        } else if let folder = localState.activeFolder {
+            FolderDetailView(
+                folder: folder,
+                settingsStore: settingsStore,
+                documentStore: documentStore,
+                historyStore: historyStore,
+                localState: localState.folderLocalState,
+                isDark: isDark,
+                onOpenDocument: { doc in
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        localState.activeReaderDocument = doc
+                    }
+                },
+                onFolderDeleted: {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        localState.activeFolder = nil
+                    }
+                }
+            )
         } else {
             switch navigation.selectedTab {
+            case 8:
+                HomeTabView(
+                    settingsStore: settingsStore,
+                    historyStore: historyStore,
+                    documentStore: documentStore,
+                    notetakerManager: notetakerManager,
+                    coordinator: coordinator,
+                    meetingCoordinator: meetingCoordinator,
+                    selectedPersonFilter: $localState.selectedPersonFilter,
+                    isDark: isDark,
+                    onOpenDocument: { doc in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.activeReaderDocument = doc
+                        }
+                    },
+                    onOpenFolder: { folder in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.activeFolder = folder
+                        }
+                    },
+                    onOpenFilesWithCategory: { cat in
+                        localState.transcribeLocalState.selectedCategory = cat
+                        navigation.selectedTab = 3
+                        chooseAudioFile()
+                    },
+                    onDropFiles: { urls in
+                        enqueueFileTranscriptions(urls: urls)
+                        navigation.selectedTab = 3
+                    },
+                    onSwitchTab: { tab in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            navigation.selectedTab = tab
+                        }
+                    }
+                )
+            case 9:
+                MeetingsTabView(
+                    settingsStore: settingsStore,
+                    notetakerManager: notetakerManager,
+                    meetingCoordinator: meetingCoordinator,
+                    coordinator: coordinator,
+                    modelManager: modelManager,
+                    documentStore: documentStore,
+                    scrollState: localState,
+                    isDark: isDark,
+                    onOpenDocument: { doc in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.activeReaderDocument = doc
+                        }
+                    }
+                )
+            case 10:
+                DictationsTabView(
+                    settingsStore: settingsStore,
+                    historyStore: historyStore,
+                    secretsStore: secretsStore,
+                    documentStore: documentStore,
+                    audioHelper: audioHelper,
+                    localState: localState.dictationsLocalState,
+                    scrollState: localState,
+                    isDark: isDark,
+                    onOpenReader: { doc in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.activeReaderDocument = doc
+                        }
+                    }
+                )
             case 1:
                 modelsTab
             case 2:
@@ -1083,7 +1608,24 @@ struct SettingsWindowView: View {
                     isDark: isDark
                 )
             case 3:
-                transcribeFileTab
+                TranscribeFileTabView(
+                    settingsStore: settingsStore,
+                    historyStore: historyStore,
+                    modelManager: modelManager,
+                    secretsStore: secretsStore,
+                    fileTranscriber: fileTranscriber,
+                    documentStore: documentStore,
+                    meetingCoordinator: meetingCoordinator,
+                    watchFolderService: watchFolderService,
+                    localState: localState.transcribeLocalState,
+                    scrollState: localState,
+                    isDark: isDark,
+                    onOpenDocument: { doc in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.activeReaderDocument = doc
+                        }
+                    }
+                )
             case 4:
                 historyTab
             case 5:
@@ -1662,29 +2204,8 @@ struct SettingsWindowView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         switchRow(
                             title: "Save WAV Audio Recordings",
-                            subtitle: "Keep audio clips alongside History entries for playback.",
+                            subtitle: "Keep audio clips alongside Dictations and History entries for playback.",
                             isOn: $settingsStore.settings.saveRecordings
-                        )
-
-                        Divider().opacity(0.35)
-
-                        switchRow(
-                            title: "Keep Only Last 5 Recordings",
-                            subtitle: "Automatically prunes older WAV recordings to save disk space.",
-                            isOn: Binding(
-                                get: { settingsStore.settings.keepLastFiveRecordings },
-                                set: { enabled in
-                                    if enabled {
-                                        if historyStore.entries.count > 5 {
-                                            localState.showPruneConfirmAlert = true
-                                        } else {
-                                            settingsStore.settings.keepLastFiveRecordings = true
-                                        }
-                                    } else {
-                                        settingsStore.settings.keepLastFiveRecordings = false
-                                    }
-                                }
-                            )
                         )
 
                         Divider().opacity(0.35)
@@ -1698,7 +2219,15 @@ struct SettingsWindowView: View {
                             Spacer()
 
                             neutralDestructiveButton(title: "Clear All Recordings", icon: "trash") {
-                                historyStore.clearAll()
+                                let count = historyStore.entries.count
+                                localState.pendingDelete = PendingDeleteConfirmation(
+                                    title: "Clear All Recordings?",
+                                    message: "This will permanently delete all \(count) recording\(count == 1 ? "" : "s"), transcripts, and saved audio files. This cannot be undone.",
+                                    confirmLabel: "Clear All"
+                                ) {
+                                    audioHelper.stop()
+                                    historyStore.clearAll()
+                                }
                             }
                             .disabled(historyStore.entries.isEmpty)
                             .opacity(historyStore.entries.isEmpty ? 0.45 : 1)
@@ -1736,7 +2265,7 @@ struct SettingsWindowView: View {
                                 Text("Export or Restore Settings & Dictionary")
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(primaryText)
-                                Text("Includes Custom Words, Voice Snippets, Custom Styles, App Profiles, and preferences (API keys are never exported).")
+                                Text("Includes Custom Words, Voice Snippets, Custom Styles, App Profiles, Hotkeys, Folders, Blacklist, and preferences (API keys are never exported).")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(secondaryText)
                             }
@@ -2319,7 +2848,18 @@ struct SettingsWindowView: View {
                     }
                 }
 
-                // Section 3: Custom Model
+                // Section 3: Speaker Diarizer (Sortformer v2.1)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("SPEAKER DIARIZATION (MEETINGS & FILES)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(secondaryText)
+                        .padding(.leading, 4)
+
+                    diarizerModelCard
+                }
+
+                // Section 4: Custom Model
                 VStack(alignment: .leading, spacing: 8) {
                     Text("CUSTOM MODEL")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -2529,6 +3069,77 @@ struct SettingsWindowView: View {
         )
     }
 
+    private var diarizerModelCard: some View {
+        let info = DiarizationModelInfo.sortformer
+        let installed = modelManager.isDiarizerInstalled
+        let dl = modelManager.activeDownloads[info.id]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(info.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(primaryText)
+
+                pillBadge("Up to 4 Speakers", fill: cardFill, text: secondaryText)
+
+                if installed {
+                    pillBadge("Installed", fill: Color.green.opacity(0.20), text: Color(red: 0.25, green: 0.85, blue: 0.50))
+                }
+
+                Spacer()
+
+                if let dl {
+                    Text("\(Int(dl.fractionCompleted * 100))%")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(accentBlue)
+                    Button("Cancel") {
+                        modelManager.cancelDownload(id: info.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if installed {
+                    neutralDestructiveButton(title: "Delete", icon: "trash") {
+                        modelManager.deleteDiarizer()
+                    }
+                } else {
+                    Button {
+                        modelManager.downloadDiarizer()
+                    } label: {
+                        Label("Download", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accentBlue)
+                    .controlSize(.small)
+                }
+            }
+
+            Text(info.summary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(secondaryText)
+
+            HStack(spacing: 14) {
+                sizeMetric(info.formattedSize)
+                Spacer()
+            }
+
+            if let dl {
+                ProgressView(value: dl.fractionCompleted)
+                    .tint(accentBlue)
+            }
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(cardFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(cardBorder, lineWidth: 1)
+                )
+        )
+    }
+
     private func pillBadge(_ title: String, fill: Color, text: Color) -> some View {
         Text(title)
             .font(.system(size: 10.5, weight: .semibold))
@@ -2602,149 +3213,340 @@ struct SettingsWindowView: View {
     // MARK: - Transcribe File Tab
 
     private var transcribeFileTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Transcribe Audio File")
-                .font(.system(size: 21, weight: .bold))
-                .foregroundStyle(primaryText)
+        SearchScrollContainer(
+            pendingAnchor: $localState.pendingScrollAnchor,
+            highlightedAnchor: $localState.highlightedAnchor
+        ) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Transcribe Audio & Video")
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(primaryText)
+                    Spacer()
+                    Picker("Context", selection: Binding(
+                        get: { localState.selectedFileCategory?.rawValue ?? "auto" },
+                        set: { raw in
+                            localState.selectedFileCategory = TranscriptCategory(rawValue: raw)
+                        }
+                    )) {
+                        Text("Auto-Detect Context").tag("auto")
+                        Text("Voice Memo").tag(TranscriptCategory.voiceMemo.rawValue)
+                        Text("Interview").tag(TranscriptCategory.interview.rawValue)
+                        Text("Lecture").tag(TranscriptCategory.lecture.rawValue)
+                        Text("Subtitles").tag(TranscriptCategory.subtitles.rawValue)
+                    }
+                    .labelsHidden()
+                    .frame(width: 158)
+
+                    Toggle("Timestamps", isOn: $settingsStore.settings.fileIncludeTimestamps)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.system(size: 12, weight: .medium))
+                }
                 .padding(.top, 18)
 
-            VStack(spacing: 10) {
-                Image(systemName: fileTranscriber.isTranscribing ? "waveform.circle.fill" : "arrow.up.doc.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(accentBlue)
+                VStack(spacing: 10) {
+                    Image(systemName: fileTranscriber.isTranscribing ? "waveform.circle.fill" : "arrow.up.doc.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(accentBlue)
 
-                if let url = fileTranscriber.selectedFileURL {
-                    Text(url.lastPathComponent)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(primaryText)
-                } else {
-                    Text("Drop an audio or video file here")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(primaryText)
-                }
-
-                Text("Supports WAV, M4A, MP3, AAC, FLAC, AIFF, CAF, MP4")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(secondaryText)
-
-                HStack(spacing: 10) {
-                    Button {
-                        chooseAudioFile()
-                    } label: {
-                        Label("Choose File…", systemImage: "folder")
-                            .font(.system(size: 12.5, weight: .semibold))
+                    if let url = fileTranscriber.selectedFileURL {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                    } else {
+                        Text("Drop 1 or multiple audio/video files here")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(primaryText)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accentBlue)
-                    .disabled(fileTranscriber.isTranscribing)
 
-                    if fileTranscriber.isTranscribing {
-                        Button("Cancel") {
-                            fileTranscriber.cancel()
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-                .padding(.top, 4)
-            }
-            .padding(22)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(localState.isDropTargeted ? accentBlue.opacity(0.16) : cardFill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(
-                                localState.isDropTargeted ? accentBlue : cardBorder,
-                                style: StrokeStyle(lineWidth: 1.4, dash: [6, 4])
-                            )
-                    )
-            )
-            .onDrop(of: [.fileURL], isTargeted: $localState.isDropTargeted) { providers in
-                handleFileDrop(providers)
-            }
-
-            if fileTranscriber.isTranscribing || fileTranscriber.progress > 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(fileTranscriber.statusMessage)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(secondaryText)
-                        Spacer()
-                        Text("\(Int(fileTranscriber.progress * 100))%")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(accentBlue)
-                    }
-                    ProgressView(value: fileTranscriber.progress)
-                        .tint(accentBlue)
-                }
-            }
-
-            if let err = fileTranscriber.errorMessage {
-                Text(err)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.red)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Transcript")
-                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Batch Queue supports WAV, M4A, MP3, AAC, FLAC, OGG, MOV, MP4")
+                        .font(.system(size: 11.5))
                         .foregroundStyle(secondaryText)
-                    Spacer()
-                    if !fileTranscriber.transcript.isEmpty {
+
+                    HStack(spacing: 10) {
                         Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(fileTranscriber.transcript, forType: .string)
-                            localState.copiedTranscript = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                                localState.copiedTranscript = false
-                            }
+                            chooseAudioFile()
                         } label: {
-                            Label(
-                                localState.copiedTranscript ? "Copied" : "Copy",
-                                systemImage: localState.copiedTranscript ? "checkmark" : "doc.on.doc"
-                            )
-                            .font(.system(size: 11.5, weight: .medium))
+                            Label("Choose Files…", systemImage: "folder")
+                                .font(.system(size: 12.5, weight: .semibold))
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(accentBlue)
-                        .controlSize(.small)
 
-                        Button {
-                            exportTranscriptTxt(fileTranscriber.transcript)
-                        } label: {
-                            Label("Save .txt", systemImage: "square.and.arrow.down")
-                                .font(.system(size: 11.5, weight: .medium))
+                        if fileTranscriber.isTranscribing {
+                            Button("Cancel Current") {
+                                fileTranscriber.cancel()
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(localState.isDropTargeted ? accentBlue.opacity(0.16) : cardFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(
+                                    localState.isDropTargeted ? accentBlue : cardBorder,
+                                    style: StrokeStyle(lineWidth: 1.4, dash: [6, 4])
+                                )
+                        )
+                )
+                .onDrop(of: [.fileURL], isTargeted: $localState.isDropTargeted) { providers in
+                    handleFileDrop(providers)
+                }
+                .settingAnchor("transcribe_file", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 14)
+
+                // Batch Queue List
+                if !fileTranscriber.queue.isEmpty {
+                    glassSection(title: "Batch Queue (\(fileTranscriber.queue.count))") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Files process sequentially one after another. Click any item to view or export.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(secondaryText)
+                                Spacer()
+                                Button("Clear Finished") {
+                                    fileTranscriber.clearFinishedQueueItems()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+
+                            ForEach(fileTranscriber.queue) { qItem in
+                                let selected = (fileTranscriber.selectedQueueItemID == qItem.id)
+                                Button {
+                                    fileTranscriber.selectQueueItem(qItem)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: qItem.status == .completed ? "checkmark.circle.fill" : (qItem.status == .failed ? "exclamationmark.triangle.fill" : (qItem.status == .transcribing ? "waveform" : "clock")))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(qItem.status == .completed ? Color(red: 0.25, green: 0.85, blue: 0.50) : (qItem.status == .failed ? .red : accentBlue))
+                                        Text(qItem.fileName)
+                                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                            .foregroundStyle(primaryText)
+                                            .lineLimit(1)
+                                        if qItem.isFromWatchFolder {
+                                            pillBadge("Watch Folder", fill: cardFill, text: secondaryText)
+                                        }
+                                        Spacer()
+                                        Text(qItem.status == .transcribing ? "\(Int(qItem.progress * 100))%" : qItem.status.rawValue)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(secondaryText)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? accentBlue.opacity(0.14) : Color.clear))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
 
-                ScrollView {
-                    Text(fileTranscriber.transcript.isEmpty ? "Transcribed text will appear here…" : fileTranscriber.transcript)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(fileTranscriber.transcript.isEmpty ? secondaryText : primaryText)
-                        .lineSpacing(4)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                // Watch Folder Auto-Transcription
+                glassSection(title: "Watch Folder Auto-Transcription") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Automatically Transcribe New Audio Files")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(primaryText)
+                                Text("Any .m4a, .mp3, or .wav dropped into the watched folder saves a .md transcript beside it.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(secondaryText)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { settingsStore.settings.watchFolderEnabled },
+                                set: { newVal in
+                                    settingsStore.settings.watchFolderEnabled = newVal
+                                    watchFolderService.refreshWatcherState()
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                        }
+
+                        HStack(spacing: 8) {
+                            Image(systemName: watchFolderService.isWatching ? "folder.fill.badge.gearshape" : "folder")
+                                .foregroundStyle(watchFolderService.isWatching ? Color(red: 0.25, green: 0.85, blue: 0.50) : secondaryText)
+                            Text(settingsStore.settings.watchFolderPath.isEmpty ? "No watch folder selected" : settingsStore.settings.watchFolderPath)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            if !settingsStore.settings.watchFolderPath.isEmpty {
+                                Button("Scan Existing") {
+                                    watchFolderService.scanExistingNow()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            Button(settingsStore.settings.watchFolderPath.isEmpty ? "Choose Folder…" : "Change…") {
+                                watchFolderService.chooseWatchFolder()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accentBlue)
+                            .controlSize(.small)
+                        }
+                    }
                 }
+                .settingAnchor("watch_folder", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 12)
+
+                if fileTranscriber.isTranscribing || fileTranscriber.progress > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(fileTranscriber.statusMessage)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(secondaryText)
+                            Spacer()
+                            Text("\(Int(fileTranscriber.progress * 100))%")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(accentBlue)
+                        }
+                        ProgressView(value: fileTranscriber.progress)
+                            .tint(accentBlue)
+                    }
+                }
+
+                if let err = fileTranscriber.errorMessage {
+                    Text(err)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.red)
+                }
+
+                // Inline speaker rename chips if diarization identified speakers
+                let spkIDs = Set(fileTranscriber.segments.map(\.speakerID).filter { $0 > 0 }).sorted()
+                if !spkIDs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            Text("Speakers:")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(secondaryText)
+                            ForEach(spkIDs, id: \.self) { spkID in
+                                if localState.editingFileSpeakerID == spkID {
+                                    HStack(spacing: 4) {
+                                        TextField("Name", text: $localState.editingFileSpeakerDraft)
+                                            .textFieldStyle(.roundedBorder)
+                                            .frame(width: 100)
+                                            .onSubmit {
+                                                fileTranscriber.renameSpeaker(id: spkID, to: localState.editingFileSpeakerDraft)
+                                                localState.editingFileSpeakerID = nil
+                                            }
+                                        Button("OK") {
+                                            fileTranscriber.renameSpeaker(id: spkID, to: localState.editingFileSpeakerDraft)
+                                            localState.editingFileSpeakerID = nil
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.mini)
+                                    }
+                                } else {
+                                    Button {
+                                        localState.editingFileSpeakerDraft = fileTranscriber.speakerNames[spkID] ?? ""
+                                        localState.editingFileSpeakerID = spkID
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(TranscriptFormatter.speakerLabel(for: spkID, customNames: fileTranscriber.speakerNames))
+                                                .font(.system(size: 11, weight: .medium))
+                                            Image(systemName: "pencil")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(secondaryText)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule(style: .continuous).fill(cardFill))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("Transcript")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(secondaryText)
+                        Spacer()
+                        if !fileTranscriber.transcript.isEmpty {
+                            if let activeItem = fileTranscriber.activeOrSelectedItem,
+                               let docID = activeItem.documentID,
+                               let doc = documentStore.document(forID: docID) {
+                                Button {
+                                    localState.activeReaderDocument = doc
+                                } label: {
+                                    Label("Open Reader", systemImage: "doc.richtext")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(accentBlue)
+                                .controlSize(.small)
+                            }
+
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(fileTranscriber.transcript, forType: .string)
+                                localState.copiedTranscript = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                    localState.copiedTranscript = false
+                                }
+                            } label: {
+                                Label(
+                                    localState.copiedTranscript ? "Copied" : "Copy",
+                                    systemImage: localState.copiedTranscript ? "checkmark" : "doc.on.doc"
+                                )
+                                .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Menu("Export ▾") {
+                                ForEach(TranscriptExportFormat.allCases) { fmt in
+                                    Button(fmt.descriptionName) {
+                                        exportActiveFileTranscript(format: fmt)
+                                    }
+                                }
+                            }
+                            .menuStyle(.borderedButton)
+                            .controlSize(.small)
+                        }
+                    }
+                    .settingAnchor("subtitle_export", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 8)
+
+                    ScrollView {
+                        Text(fileTranscriber.transcript.isEmpty ? "Transcribed text will appear here…" : fileTranscriber.transcript)
+                            .font(.system(size: 13))
+                            .foregroundStyle(fileTranscriber.transcript.isEmpty ? secondaryText : primaryText)
+                            .lineSpacing(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(minHeight: 150)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(cardFill)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(cardBorder, lineWidth: 1)
+                        )
+                )
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(cardFill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(cardBorder, lineWidth: 1)
-                    )
-            )
+            .padding(.horizontal, 22)
+            .padding(.bottom, 22)
         }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 22)
     }
 
     // MARK: - History Tab
@@ -2757,8 +3559,15 @@ struct SettingsWindowView: View {
                     .foregroundStyle(primaryText)
                 Spacer()
                 neutralDestructiveButton(title: "Clear All", icon: "trash") {
-                    audioHelper.stop()
-                    historyStore.clearAll()
+                    let count = historyStore.entries.count
+                    localState.pendingDelete = PendingDeleteConfirmation(
+                        title: "Clear Entire History?",
+                        message: "This will permanently delete all \(count) transcript\(count == 1 ? "" : "s") and saved audio files from History. This cannot be undone.",
+                        confirmLabel: "Clear All"
+                    ) {
+                        audioHelper.stop()
+                        historyStore.clearAll()
+                    }
                 }
                 .disabled(historyStore.entries.isEmpty)
                 .opacity(historyStore.entries.isEmpty ? 0.45 : 1)
@@ -2820,8 +3629,64 @@ struct SettingsWindowView: View {
                     )
             )
 
-            let filtered = historyStore.entries.filter {
-                localState.searchText.isEmpty || $0.finalText.localizedCaseInsensitiveContains(localState.searchText)
+            let q = localState.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let filtered = historyStore.entries.filter { entry in
+                if q.isEmpty { return true }
+                return entry.finalText.localizedCaseInsensitiveContains(q)
+                    || entry.rawText.localizedCaseInsensitiveContains(q)
+                    || entry.sourceKind.displayName.localizedCaseInsensitiveContains(q)
+                    || (entry.fileName?.localizedCaseInsensitiveContains(q) ?? false)
+            }
+            let orderedHistoryIDs = filtered.map(\.id)
+            let selHistCount = localState.historyMultiSelect.selectedIDs.count
+
+            if !filtered.isEmpty {
+                HStack(spacing: 8) {
+                    if selHistCount > 0 {
+                        Menu("Move to Folder") {
+                            Button("Unfiled") {
+                                historyStore.moveEntries(ids: localState.historyMultiSelect.selectedIDs, toFolderID: nil)
+                                localState.historyMultiSelect.clear()
+                            }
+                            ForEach(documentStore.folders) { folder in
+                                Button(folder.name) {
+                                    historyStore.moveEntries(ids: localState.historyMultiSelect.selectedIDs, toFolderID: folder.id)
+                                    localState.historyMultiSelect.clear()
+                                }
+                            }
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+
+                        Button("Delete (\(selHistCount))", role: .destructive) {
+                            let selectedIDs = localState.historyMultiSelect.selectedIDs
+                            let count = selectedIDs.count
+                            localState.pendingDelete = PendingDeleteConfirmation(
+                                title: "Delete \(count) History Item\(count == 1 ? "" : "s")?",
+                                message: "The selected transcript\(count == 1 ? "" : "s") and saved audio recording\(count == 1 ? "" : "s") will be permanently deleted.",
+                                confirmLabel: "Delete"
+                            ) {
+                                if let playing = audioHelper.playingEntryID, selectedIDs.contains(playing) {
+                                    audioHelper.stop()
+                                }
+                                historyStore.deleteEntries(ids: selectedIDs)
+                                localState.historyMultiSelect.clear()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button("Clear") { localState.historyMultiSelect.clear() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(secondaryText)
+                    } else {
+                        Button("Select All") { localState.historyMultiSelect.selectAll(orderedHistoryIDs) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    Spacer()
+                }
             }
 
             if let histErr = localState.historyAIError {
@@ -2859,22 +3724,78 @@ struct SettingsWindowView: View {
                 ScrollView {
                     LazyVStack(spacing: 8) {
                         ForEach(filtered) { entry in
+                            let checked = localState.historyMultiSelect.selectedIDs.contains(entry.id)
                             HStack(alignment: .top, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(entry.finalText)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(primaryText)
-                                        .textSelection(.enabled)
-                                    HStack(spacing: 8) {
-                                        Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
-                                        Text("•")
-                                        Text(String(format: "%.1fs", Double(entry.durationMs) / 1000.0))
-                                    }
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(secondaryText)
+                                Button {
+                                    localState.historyMultiSelect.toggle(id: entry.id, orderedIDs: orderedHistoryIDs)
+                                } label: {
+                                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(checked ? accentBlue : secondaryText)
+                                        .frame(width: 24, height: 24)
+                                        .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .help("Click to select • Shift+Click to select range")
 
-                                Spacer()
+                                Button {
+                                    openHistoryEntryInRespectiveTab(entry)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack(spacing: 6) {
+                                            Label(entry.sourceKind.displayName, systemImage: entry.sourceKind.systemImage)
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(accentBlue)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 2)
+                                                .background(Capsule().fill(accentBlue.opacity(isDark ? 0.16 : 0.11)))
+
+                                            if let fID = entry.folderID,
+                                               let folder = documentStore.folders.first(where: { $0.id == fID }) {
+                                                Label(folder.name, systemImage: "folder")
+                                                    .font(.system(size: 10, weight: .medium))
+                                                    .foregroundStyle(secondaryText)
+                                            }
+                                        }
+
+                                        Text(entry.finalText)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(primaryText)
+                                            .lineLimit(3)
+                                            .multilineTextAlignment(.leading)
+
+                                        HStack(spacing: 8) {
+                                            Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                            Text("•")
+                                            Text(String(format: "%.1fs", Double(entry.durationMs) / 1000.0))
+                                        }
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(secondaryText)
+
+                                        if audioHelper.playingEntryID == entry.id {
+                                            HStack(spacing: 8) {
+                                                Text(audioHelper.currentTimeText)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(secondaryText)
+                                                Slider(
+                                                    value: Binding(
+                                                        get: { audioHelper.playbackProgress },
+                                                        set: { audioHelper.seek(toFraction: $0) }
+                                                    ),
+                                                    in: 0...1
+                                                )
+                                                .tint(accentBlue)
+                                                Text(audioHelper.totalTimeText)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(secondaryText)
+                                            }
+                                            .padding(.top, 2)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
 
                                 HStack(spacing: 8) {
                                     if let url = historyStore.recordingURL(for: entry) {
@@ -2893,6 +3814,21 @@ struct SettingsWindowView: View {
                                         .buttonStyle(.plain)
                                         .help(audioHelper.playingEntryID == entry.id ? "Stop playback" : "Play recording")
                                     }
+
+                                    Button {
+                                        localState.activeReaderDocument = documentStore.documentOrFallback(from: entry, historyStore: historyStore)
+                                    } label: {
+                                        Image(systemName: "doc.richtext")
+                                            .font(.system(size: 14.5, weight: .medium))
+                                            .foregroundStyle(secondaryText)
+                                            .frame(width: 34, height: 34)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Open in Rich Transcript Reader")
 
                                     Button {
                                         polishHistoryEntry(entry)
@@ -2940,10 +3876,16 @@ struct SettingsWindowView: View {
                                     .help("Copy")
 
                                     Button {
-                                        if audioHelper.playingEntryID == entry.id {
-                                            audioHelper.stop()
+                                        localState.pendingDelete = PendingDeleteConfirmation(
+                                            title: "Delete Recording?",
+                                            message: "This will permanently delete this transcript and any saved audio clip from your Mac.",
+                                            confirmLabel: "Delete"
+                                        ) {
+                                            if audioHelper.playingEntryID == entry.id {
+                                                audioHelper.stop()
+                                            }
+                                            historyStore.deleteEntry(entry)
                                         }
-                                        historyStore.deleteEntry(entry)
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 15.5, weight: .medium))
@@ -3090,23 +4032,62 @@ struct SettingsWindowView: View {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.audio, .mpeg4Movie, .movie]
-        if panel.runModal() == .OK, let url = panel.url {
-            startFileTranscription(url: url)
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            enqueueFileTranscriptions(urls: panel.urls)
         }
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first else { return false }
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            guard let data = item as? Data,
-                  let url = URL(dataRepresentation: data, relativeTo: nil) else {
-                return
+        guard !providers.isEmpty else { return false }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var urls: [URL] = []
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                defer { group.leave() }
+                guard let data = item as? Data,
+                      let url = URL(dataRepresentation: data, relativeTo: nil) else {
+                    return
+                }
+                lock.lock()
+                urls.append(url)
+                lock.unlock()
             }
-            Task { @MainActor in
-                self.startFileTranscription(url: url)
+        }
+        group.notify(queue: .main) {
+            self.enqueueFileTranscriptions(urls: urls)
+        }
+        return true
+    }
+
+    private func handleGlobalFileDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !providers.isEmpty else { return false }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var urls: [URL] = []
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                defer { group.leave() }
+                guard let data = item as? Data,
+                      let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                lock.lock()
+                urls.append(url)
+                lock.unlock()
             }
+        }
+        group.notify(queue: .main) {
+            guard !urls.isEmpty else { return }
+            withAnimation(.easeOut(duration: 0.14)) {
+                self.localState.settingsSearchQuery = ""
+                self.localState.activeReaderDocument = nil
+                self.localState.activeFolder = nil
+                self.navigation.selectedTab = 3
+            }
+            self.enqueueFileTranscriptions(urls: urls)
         }
         return true
     }
@@ -3118,25 +4099,125 @@ struct SettingsWindowView: View {
         return p == .appleIntelligence ? "Apple Intelligence (On-Device)" : "\(p.displayName) • \(model)"
     }
 
-    private func startFileTranscription(url: URL) {
+    private func enqueueFileTranscriptions(urls: [URL]) {
         let s = settingsStore.settings
-        fileTranscriber.transcribe(
-            url: url,
-            modelPath: s.modelPath,
-            customWords: s.customWords,
-            removeFillers: s.removeFillerWords,
+        fileTranscriber.enqueue(
+            urls: urls,
+            preferredCategory: localState.transcribeLocalState.selectedCategory,
+            saveMarkdownBesideSource: false,
+            isFromWatchFolder: false,
             settings: s,
             apiKey: secretsStore.apiKey(for: s.aiProvider),
             historyStore: historyStore,
-            keepLastFive: s.keepLastFiveRecordings
+            diarizerPath: modelManager.diarizerPathIfInstalled
         )
     }
 
-    private func exportTranscriptTxt(_ text: String) {
+    private func openHistoryEntryInRespectiveTab(_ entry: TranscriptionEntry) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            localState.activeReaderDocument = nil
+            localState.activeFolder = nil
+        }
+
+        switch entry.sourceKind {
+        case .notetaker:
+            localState.notetakerState.searchText = ""
+            notetakerManager.reloadNotes()
+            let trimmed = entry.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchedNote = notetakerManager.notes.first(where: {
+                $0.markdownContent.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+            }) ?? notetakerManager.notes.min(by: {
+                abs($0.modifiedAt.timeIntervalSince(entry.timestamp)) < abs($1.modifiedAt.timeIntervalSince(entry.timestamp))
+            })
+            if let matchedNote {
+                localState.pendingScrollAnchor = "note_\(matchedNote.id)"
+            }
+            withAnimation(.easeOut(duration: 0.14)) {
+                navigation.selectedTab = 5
+            }
+
+        case .meeting:
+            let matchedDoc: TranscriptDocument? = {
+                if let docID = entry.documentID, let exact = documentStore.document(forID: docID) {
+                    return exact
+                }
+                if let linked = documentStore.meetingDocuments.first(where: { $0.historyEntryID == entry.id }) {
+                    return linked
+                }
+                return documentStore.meetingDocuments.first(where: {
+                    abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
+                })
+            }()
+            if let matchedDoc {
+                localState.pendingScrollAnchor = "doc_\(matchedDoc.id.uuidString)"
+            }
+            withAnimation(.easeOut(duration: 0.14)) {
+                navigation.selectedTab = 9
+            }
+
+        case .file, .audioCapture:
+            localState.transcribeLocalState.searchQuery = ""
+            let matchedDoc: TranscriptDocument? = {
+                if let docID = entry.documentID, let exact = documentStore.document(forID: docID) {
+                    return exact
+                }
+                if let linked = documentStore.transcriptionDocuments.first(where: { $0.historyEntryID == entry.id }) {
+                    return linked
+                }
+                return documentStore.transcriptionDocuments.first(where: {
+                    abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
+                })
+            }()
+            if let matchedDoc {
+                localState.pendingScrollAnchor = "doc_\(matchedDoc.id.uuidString)"
+            }
+            withAnimation(.easeOut(duration: 0.14)) {
+                navigation.selectedTab = 3
+            }
+
+        case .dictation:
+            localState.dictationsLocalState.searchQuery = ""
+            localState.pendingScrollAnchor = "dict_\(entry.id)"
+            withAnimation(.easeOut(duration: 0.14)) {
+                navigation.selectedTab = 10
+            }
+        }
+    }
+
+    private func exportActiveFileTranscript(format: TranscriptExportFormat) {
+        if let activeItem = fileTranscriber.activeOrSelectedItem,
+           let docID = activeItem.documentID,
+           let savedDoc = documentStore.document(forID: docID) {
+            TranscriptExporter.saveInteractive(
+                document: savedDoc,
+                format: format,
+                includeTimestamps: settingsStore.settings.fileIncludeTimestamps
+            )
+            return
+        }
+        let title = fileTranscriber.selectedFileURL?.deletingPathExtension().lastPathComponent ?? "Transcript"
+        let doc = TranscriptDocument(
+            title: title,
+            category: localState.transcribeLocalState.selectedCategory ?? .voiceMemo,
+            appOrSourceName: fileTranscriber.selectedFileURL?.lastPathComponent,
+            mediaFilePath: fileTranscriber.selectedFileURL?.path,
+            durationMs: fileTranscriber.activeOrSelectedItem?.durationMs ?? 0,
+            languageCode: settingsStore.settings.dictationLanguageCode,
+            segments: fileTranscriber.segments,
+            speakerNames: fileTranscriber.speakerNames
+        )
+        TranscriptExporter.saveInteractive(
+            document: doc,
+            format: format,
+            includeTimestamps: settingsStore.settings.fileIncludeTimestamps
+        )
+    }
+
+    private func exportTranscriptText(_ text: String, ext: String) {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.plainText]
+        panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
         let baseName = fileTranscriber.selectedFileURL?.deletingPathExtension().lastPathComponent ?? "transcript"
-        panel.nameFieldStringValue = "\(baseName).txt"
+        panel.nameFieldStringValue = "\(baseName).\(ext)"
         if panel.runModal() == .OK, let url = panel.url {
             try? text.write(to: url, atomically: true, encoding: .utf8)
         }
@@ -3148,10 +4229,10 @@ struct SettingsWindowView: View {
         panel.nameFieldStringValue = "WhiteDictate-Backup.json"
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                let data = try settingsStore.exportBackupData()
+                let data = try settingsStore.exportBackupData(folders: documentStore.folders)
                 try data.write(to: url, options: .atomic)
                 localState.backupStatusIsError = false
-                localState.backupStatusMessage = "Exported backup to \(url.lastPathComponent)."
+                localState.backupStatusMessage = "Exported full setup backup to \(url.lastPathComponent)."
             } catch {
                 localState.backupStatusIsError = true
                 localState.backupStatusMessage = "Export failed: \(error.localizedDescription)"
@@ -3168,9 +4249,11 @@ struct SettingsWindowView: View {
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 let data = try Data(contentsOf: url)
-                try settingsStore.importBackupData(data)
+                try settingsStore.importBackupData(data) { importedFolders in
+                    documentStore.mergeImportedFolders(importedFolders)
+                }
                 localState.backupStatusIsError = false
-                localState.backupStatusMessage = "Restored settings, custom words, snippets, styles, and app profiles."
+                localState.backupStatusMessage = "Restored settings, hotkeys, dictionary, styles, blacklist, and folders."
             } catch {
                 localState.backupStatusIsError = true
                 localState.backupStatusMessage = "Invalid backup file: \(error.localizedDescription)"

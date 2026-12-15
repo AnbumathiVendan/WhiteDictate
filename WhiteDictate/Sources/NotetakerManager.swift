@@ -18,6 +18,7 @@ final class NotetakerManager: ObservableObject {
     @Published var lastSavedNote: MarkdownNoteItem?
 
     private let settingsStore: SettingsStore
+    weak var documentStore: TranscriptDocumentStore?
 
     init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
@@ -106,7 +107,7 @@ final class NotetakerManager: ObservableObject {
     }
 
     @discardableResult
-    func saveNote(title: String, markdown: String, date: Date = Date()) -> MarkdownNoteItem? {
+    func saveNote(title: String, markdown: String, date: Date = Date(), recordDocument: Bool = true) -> MarkdownNoteItem? {
         guard let folder = ensureFolderSelected(forcePrompt: false) else { return nil }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -129,6 +130,21 @@ final class NotetakerManager: ObservableObject {
             reloadNotes()
             let saved = notes.first(where: { $0.url == fileURL })
             lastSavedNote = saved
+            if recordDocument, let docStore = documentStore {
+                let cleanTitle = saved?.title ?? (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Voice Memo" : title)
+                let cleanBody = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+                let doc = TranscriptDocument(
+                    createdAt: date,
+                    title: cleanTitle,
+                    category: .voiceMemo,
+                    appOrSourceName: fileURL.lastPathComponent,
+                    durationMs: 1000,
+                    languageCode: settingsStore.settings.dictationLanguageCode,
+                    segments: cleanBody.isEmpty ? [] : [TranscriptSegmentItem(t0Ms: 0, t1Ms: 1000, speakerID: 0, text: cleanBody)],
+                    summaryMarkdown: nil
+                )
+                docStore.saveDocument(doc)
+            }
             return saved
         } catch {
             print("[WhiteDictate] Failed to save Markdown note: \(error.localizedDescription)")

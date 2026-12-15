@@ -1,6 +1,34 @@
 import Foundation
 import SQLite3
 
+enum HistorySourceKind: String, CaseIterable, Codable {
+    case dictation
+    case notetaker
+    case file
+    case audioCapture = "audio_capture"
+    case meeting
+
+    var displayName: String {
+        switch self {
+        case .dictation: return "Dictation"
+        case .notetaker: return "Notetaker"
+        case .file: return "Transcription"
+        case .audioCapture: return "Audio Capture"
+        case .meeting: return "Meeting"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .dictation: return "mic.fill"
+        case .notetaker: return "note.text"
+        case .file: return "doc.text.fill"
+        case .audioCapture: return "waveform.badge.mic"
+        case .meeting: return "video.fill"
+        }
+    }
+}
+
 struct TranscriptionEntry: Identifiable, Hashable {
     let id: Int64
     let timestamp: Date
@@ -8,6 +36,31 @@ struct TranscriptionEntry: Identifiable, Hashable {
     let durationMs: Int
     let rawText: String
     let finalText: String
+    let sourceKind: HistorySourceKind
+    let documentID: UUID?
+    let folderID: UUID?
+
+    init(
+        id: Int64,
+        timestamp: Date,
+        fileName: String?,
+        durationMs: Int,
+        rawText: String,
+        finalText: String,
+        sourceKind: HistorySourceKind = .dictation,
+        documentID: UUID? = nil,
+        folderID: UUID? = nil
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.fileName = fileName
+        self.durationMs = durationMs
+        self.rawText = rawText
+        self.finalText = finalText
+        self.sourceKind = sourceKind
+        self.documentID = documentID
+        self.folderID = folderID
+    }
 }
 
 struct UsageStats: Equatable {
@@ -57,7 +110,9 @@ struct UsageStats: Equatable {
 
 final class HistoryStore: ObservableObject {
     @Published private(set) var entries: [TranscriptionEntry] = []
+    @Published private(set) var dictationEntries: [TranscriptionEntry] = []
     @Published private(set) var usageStats: UsageStats = .empty
+    @Published private(set) var dictationUsageStats: UsageStats = .empty
 
     let recordingsDir: URL
     private let dbURL: URL
@@ -96,16 +151,22 @@ final class HistoryStore: ObservableObject {
             file_name TEXT,
             duration_ms INTEGER NOT NULL,
             raw_text TEXT NOT NULL,
-            final_text TEXT NOT NULL
+            final_text TEXT NOT NULL,
+            source_kind TEXT NOT NULL DEFAULT 'dictation',
+            document_id TEXT,
+            folder_id TEXT
         );
         """
         sqlite3_exec(db, sql, nil, nil, nil)
+        sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'dictation';", nil, nil, nil)
+        sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN document_id TEXT;", nil, nil, nil)
+        sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN folder_id TEXT;", nil, nil, nil)
     }
 
-    func reload(limit: Int = 100) {
+    func reload(limit: Int = 250) {
         queue.async { [weak self] in
             guard let self, let db = self.db else { return }
-            let query = "SELECT id, timestamp, file_name, duration_ms, raw_text, final_text FROM transcriptions ORDER BY timestamp DESC LIMIT ?;"
+            let query = "SELECT id, timestamp, file_name, duration_ms, raw_text, final_text, source_kind, document_id, folder_id FROM transcriptions ORDER BY timestamp DESC LIMIT ?;"
             var stmt: OpaquePointer?
             var list: [TranscriptionEntry] = []
 
@@ -118,13 +179,29 @@ final class HistoryStore: ObservableObject {
                     let dur = Int(sqlite3_column_int(stmt, 3))
                     let raw = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
                     let fin = sqlite3_column_text(stmt, 5).map { String(cString: $0) } ?? ""
+                    let kindRaw = sqlite3_column_text(stmt, 6).map { String(cString: $0) } ?? "dictation"
+                    var kind = HistorySourceKind(rawValue: kindRaw) ?? .dictation
+                    // Reclassify legacy meeting/file rows that were stored before source_kind existed
+                    if kindRaw == "dictation" && fileName == nil {
+                        let trim = fin.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trim.hasPrefix("# ") && (trim.contains("## Summary") || trim.contains("## Key Decisions") || trim.contains("## Key Points")) {
+                            kind = trim.contains("Timestamped Transcript") ? .meeting : .notetaker
+                        } else if trim.hasPrefix("[00:") && trim.contains("Person ") {
+                            kind = .file
+                        }
+                    }
+                    let docUUID = sqlite3_column_text(stmt, 7).flatMap { UUID(uuidString: String(cString: $0)) }
+                    let folderUUID = sqlite3_column_text(stmt, 8).flatMap { UUID(uuidString: String(cString: $0)) }
                     list.append(TranscriptionEntry(
                         id: id,
                         timestamp: Date(timeIntervalSince1970: ts),
                         fileName: fileName,
                         durationMs: dur,
                         rawText: raw,
-                        finalText: fin
+                        finalText: fin,
+                        sourceKind: kind,
+                        documentID: docUUID,
+                        folderID: folderUUID
                     ))
                 }
             }
@@ -133,28 +210,37 @@ final class HistoryStore: ObservableObject {
             var statsCount = 0
             var statsWords = 0
             var statsDurationMs = 0
-            let statsQuery = "SELECT duration_ms, final_text FROM transcriptions;"
-            var statsStmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, statsQuery, -1, &statsStmt, nil) == SQLITE_OK {
-                while sqlite3_step(statsStmt) == SQLITE_ROW {
-                    statsCount += 1
-                    statsDurationMs += Int(sqlite3_column_int(statsStmt, 0))
-                    if let cText = sqlite3_column_text(statsStmt, 1) {
-                        let text = String(cString: cText)
-                        statsWords += text.split(whereSeparator: { $0.isWhitespace }).count
-                    }
+            var dictCount = 0
+            var dictWords = 0
+            var dictDurationMs = 0
+            for item in list {
+                let wc = item.finalText.split(whereSeparator: { $0.isWhitespace }).count
+                statsCount += 1
+                statsDurationMs += item.durationMs
+                statsWords += wc
+                if item.sourceKind == .dictation {
+                    dictCount += 1
+                    dictDurationMs += item.durationMs
+                    dictWords += wc
                 }
             }
-            sqlite3_finalize(statsStmt)
             let computedStats = UsageStats(
                 totalRecordings: statsCount,
                 totalWords: statsWords,
                 totalDurationMs: statsDurationMs
             )
+            let computedDictStats = UsageStats(
+                totalRecordings: dictCount,
+                totalWords: dictWords,
+                totalDurationMs: dictDurationMs
+            )
+            let onlyDictations = list.filter { $0.sourceKind == .dictation }
 
             DispatchQueue.main.async {
                 self.entries = list
+                self.dictationEntries = onlyDictations
                 self.usageStats = computedStats
+                self.dictationUsageStats = computedDictStats
             }
         }
     }
@@ -165,6 +251,9 @@ final class HistoryStore: ObservableObject {
         rawText: String,
         finalText: String,
         saveAudio: Bool,
+        sourceKind: HistorySourceKind = .dictation,
+        documentID: UUID? = nil,
+        folderID: UUID? = nil,
         maxEntries: Int? = nil
     ) {
         queue.async { [weak self] in
@@ -181,7 +270,7 @@ final class HistoryStore: ObservableObject {
                 }
             }
 
-            let insert = "INSERT INTO transcriptions (timestamp, file_name, duration_ms, raw_text, final_text) VALUES (?, ?, ?, ?, ?);"
+            let insert = "INSERT INTO transcriptions (timestamp, file_name, duration_ms, raw_text, final_text, source_kind, document_id, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?);"
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(db, insert, -1, &stmt, nil) == SQLITE_OK {
                 let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -194,6 +283,17 @@ final class HistoryStore: ObservableObject {
                 sqlite3_bind_int(stmt, 3, Int32(durationMs))
                 sqlite3_bind_text(stmt, 4, rawText, -1, transient)
                 sqlite3_bind_text(stmt, 5, finalText, -1, transient)
+                sqlite3_bind_text(stmt, 6, sourceKind.rawValue, -1, transient)
+                if let documentID {
+                    sqlite3_bind_text(stmt, 7, documentID.uuidString, -1, transient)
+                } else {
+                    sqlite3_bind_null(stmt, 7)
+                }
+                if let folderID {
+                    sqlite3_bind_text(stmt, 8, folderID.uuidString, -1, transient)
+                } else {
+                    sqlite3_bind_null(stmt, 8)
+                }
                 sqlite3_step(stmt)
             }
             sqlite3_finalize(stmt)
@@ -287,13 +387,61 @@ final class HistoryStore: ObservableObject {
         }
     }
 
+    func deleteEntries(ids: Set<Int64>) {
+        guard !ids.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            for targetID in ids {
+                var qStmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "SELECT file_name FROM transcriptions WHERE id = ?;", -1, &qStmt, nil) == SQLITE_OK {
+                    sqlite3_bind_int64(qStmt, 1, targetID)
+                    if sqlite3_step(qStmt) == SQLITE_ROW, let ptr = sqlite3_column_text(qStmt, 0) {
+                        let name = String(cString: ptr)
+                        try? FileManager.default.removeItem(at: self.recordingsDir.appendingPathComponent(name))
+                    }
+                }
+                sqlite3_finalize(qStmt)
+
+                var dStmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "DELETE FROM transcriptions WHERE id = ?;", -1, &dStmt, nil) == SQLITE_OK {
+                    sqlite3_bind_int64(dStmt, 1, targetID)
+                    sqlite3_step(dStmt)
+                }
+                sqlite3_finalize(dStmt)
+            }
+            self.reload()
+        }
+    }
+
+    func moveEntries(ids: Set<Int64>, toFolderID folderID: UUID?) {
+        guard !ids.isEmpty else { return }
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            for targetID in ids {
+                var uStmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "UPDATE transcriptions SET folder_id = ? WHERE id = ?;", -1, &uStmt, nil) == SQLITE_OK {
+                    if let folderID {
+                        sqlite3_bind_text(uStmt, 1, folderID.uuidString, -1, transient)
+                    } else {
+                        sqlite3_bind_null(uStmt, 1)
+                    }
+                    sqlite3_bind_int64(uStmt, 2, targetID)
+                    sqlite3_step(uStmt)
+                }
+                sqlite3_finalize(uStmt)
+            }
+            self.reload()
+        }
+    }
+
     func recordingURL(for entry: TranscriptionEntry) -> URL? {
         guard let fileName = entry.fileName else { return nil }
         let url = recordingsDir.appendingPathComponent(fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    private static func writeWav16kMono(samples: [Float], to url: URL) -> Bool {
+    static func writeWav16kMono(samples: [Float], to url: URL) -> Bool {
         let sampleRate: UInt32 = 16000
         let channels: UInt16 = 1
         let bitsPerSample: UInt16 = 16

@@ -15,6 +15,7 @@ struct FeatureCardItem: Identifiable {
     let title: String
     let description: String
     let example: String?
+    var tint: Color? = nil
 
     static let aiCapabilities: [FeatureCardItem] = [
         FeatureCardItem(
@@ -23,31 +24,74 @@ struct FeatureCardItem: Identifiable {
             shape: .circle,
             title: "Grammar & Clarity",
             description: "Fixes capitalization, punctuation, fillers, and self-corrections cleanly while preserving your exact meaning.",
-            example: "\"meet at 3 actually 4\" → \"Meet at 4.\""
+            example: "\"meet at 3 actually 4\" → \"Meet at 4.\"",
+            tint: Color(red: 0.24, green: 0.56, blue: 0.98)
         ),
         FeatureCardItem(
             id: "emails_lists",
             icon: "envelope.fill",
             shape: .diamond,
             title: "Emails & Smart Lists",
-            description: "Detects spoken emails and enumerations, formatting greetings, paragraphs, emojis, and numbered lists.",
-            example: "\"First A, second B\" → 1. A  2. B"
+            description: "Detects spoken emails and enumerations, formatting greetings, paragraphs, and numbered lists automatically.",
+            example: "\"First A, second B\" → 1. A  2. B",
+            tint: Color(red: 0.66, green: 0.34, blue: 0.95)
         ),
         FeatureCardItem(
-            id: "prompt",
-            icon: "terminal.fill",
+            id: "voice_translation",
+            icon: "globe.badge.chevron.backward",
             shape: .capsule,
-            title: "Prompt Engineering",
-            description: "Say \"prompt it\" at the end to reshape rough spoken ideas into a clear, copy-ready prompt for any AI.",
-            example: "\"...make it a prompt\" → Goal + Rules"
+            title: "Translation & Prompting",
+            description: "Speak in Hindi, Tamil, Spanish, or French to output clean English, or say \"prompt it\" to craft AI prompts.",
+            example: "Multilingual voice → Clean target text",
+            tint: Color(red: 0.08, green: 0.72, blue: 0.65)
         ),
         FeatureCardItem(
             id: "context_styles",
             icon: "wand.and.stars",
             shape: .hexagon,
-            title: "App-Aware & Styles",
-            description: "Adapts tone automatically for Mail, Slack, or Code Editors, plus ⌥1/2/3 shortcuts for custom formatting.",
-            example: "Mail • Slack • VS Code • Notes"
+            title: "Smart App Profiles & Styles",
+            description: "Matches tone per app automatically (Mail, Slack, Code) with multi-key failover and ⌥1/2/3 transforms.",
+            example: "Mail • Slack • VS Code • Notes",
+            tint: Color(red: 0.94, green: 0.44, blue: 0.24)
+        )
+    ]
+
+    static let meetingCapabilities: [FeatureCardItem] = [
+        FeatureCardItem(
+            id: "meeting_autodetect",
+            icon: "video.fill",
+            shape: .circle,
+            title: "Zoom, Meet, Teams & Discord",
+            description: "Auto-detects active calls (with per-app Blacklist control), records mic + system audio, and hides from screen share.",
+            example: "1-click floating Meeting Notetaker",
+            tint: Color(red: 0.10, green: 0.72, blue: 0.52)
+        ),
+        FeatureCardItem(
+            id: "speaker_separation",
+            icon: "person.2.wave.2.fill",
+            shape: .diamond,
+            title: "Local Speaker Diarization",
+            description: "Separates voices with Sortformer into Person 1 / Person 2, lets you rename speakers, and organizes People filters.",
+            example: "Sam • Ari • Ryan • Luke",
+            tint: Color(red: 0.24, green: 0.58, blue: 0.98)
+        ),
+        FeatureCardItem(
+            id: "audio_transcriber",
+            icon: "waveform.badge.mic",
+            shape: .capsule,
+            title: "Audio Transcriber (App Only)",
+            description: "Capture live lectures, podcasts, or YouTube audio directly from any single Mac app without microphone noise.",
+            example: "App audio only → Saved Transcript",
+            tint: Color(red: 0.56, green: 0.36, blue: 0.96)
+        ),
+        FeatureCardItem(
+            id: "batch_exports",
+            icon: "doc.badge.gearshape.fill",
+            shape: .hexagon,
+            title: "Live Q&A, Batch & Watch Folder",
+            description: "Ask AI live mid-meeting, drop multiple audio/video files anywhere, watch folders, and export .srt, .vtt, .docx, or .pdf.",
+            example: "Transcript • Summary • Chat • Side-by-Side",
+            tint: Color(red: 0.95, green: 0.55, blue: 0.16)
         )
     ]
 
@@ -57,32 +101,36 @@ struct FeatureCardItem: Identifiable {
             icon: "mic.fill",
             shape: .circle,
             title: "Instant Voice-to-Markdown",
-            description: "Capture notes from anywhere with your Notetaker hotkey and structure them with AI headings and bullets.",
-            example: "Default shortcut: ⌥N"
-        ),
-        FeatureCardItem(
-            id: "modes",
-            icon: "hand.tap.fill",
-            shape: .diamond,
-            title: "Hold, Tap & Smart Toggle",
-            description: "Hold for quick thoughts, tap to toggle longer recordings, or let Smart Toggle adapt automatically.",
-            example: "Configurable trigger timing"
+            description: "Capture notes from anywhere with ⌥N and structure thoughts into clean Markdown headings and bullet lists.",
+            example: "Default shortcut: ⌥N",
+            tint: Color(red: 0.95, green: 0.58, blue: 0.15)
         ),
         FeatureCardItem(
             id: "preview_edit",
             icon: "square.and.pencil",
+            shape: .diamond,
+            title: "Obsidian Preview & Edit",
+            description: "Review rendered ### headings right inside the popup, edit inline, save .md files, or discard safely.",
+            example: "Live ### heading preview + Edit",
+            tint: Color(red: 0.85, green: 0.36, blue: 0.54)
+        ),
+        FeatureCardItem(
+            id: "folders_org",
+            icon: "folder.fill",
             shape: .capsule,
-            title: "Markdown Preview & Edit",
-            description: "Review rendered Obsidian-style headings right inside the popup, edit inline, save .md, or discard safely.",
-            example: "Live ### heading preview + Edit"
+            title: "Folders & Dictionary Vault",
+            description: "Group Dictations, Meetings, Notes, and Transcriptions into custom folders while teaching WhiteDictate custom words.",
+            example: "Lectures • Podcasts • Projects",
+            tint: Color(red: 0.22, green: 0.62, blue: 0.95)
         ),
         FeatureCardItem(
             id: "local_folder",
-            icon: "folder.fill",
+            icon: "externaldrive.fill",
             shape: .hexagon,
-            title: "Your Local Notes Vault",
-            description: "Save directly into your Obsidian vault, iCloud folder, or any local directory—100% under your control.",
-            example: "Plain .md files on disk"
+            title: "Your Own Notes & History",
+            description: "Save straight into Obsidian or iCloud, search across all history with audio playback, and back up settings in .json.",
+            example: "Plain .md files on disk",
+            tint: Color(red: 0.16, green: 0.74, blue: 0.54)
         )
     ]
 }
@@ -92,13 +140,20 @@ struct MonochromeBadgeShape: View {
     let icon: String
     let isDark: Bool
     var size: CGFloat = 32
+    var accentColor: Color? = nil
 
     private var badgeFill: Color {
-        isDark ? Color.white : Color(white: 0.10)
+        if let accentColor {
+            return accentColor.opacity(isDark ? 0.24 : 0.15)
+        }
+        return isDark ? Color.white : Color(white: 0.10)
     }
 
     private var iconColor: Color {
-        isDark ? Color.black : Color.white
+        if let accentColor {
+            return accentColor
+        }
+        return isDark ? Color.black : Color.white
     }
 
     var body: some View {
@@ -107,19 +162,26 @@ struct MonochromeBadgeShape: View {
             case .circle:
                 Circle()
                     .fill(badgeFill)
+                    .overlay(Circle().strokeBorder((accentColor ?? .clear).opacity(0.45), lineWidth: accentColor != nil ? 1 : 0))
                     .frame(width: size, height: size)
             case .diamond:
                 RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
                     .fill(badgeFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                            .strokeBorder((accentColor ?? .clear).opacity(0.45), lineWidth: accentColor != nil ? 1 : 0)
+                    )
                     .frame(width: size * 0.84, height: size * 0.84)
                     .rotationEffect(.degrees(45))
             case .capsule:
                 Capsule(style: .continuous)
                     .fill(badgeFill)
+                    .overlay(Capsule(style: .continuous).strokeBorder((accentColor ?? .clear).opacity(0.45), lineWidth: accentColor != nil ? 1 : 0))
                     .frame(width: size * 1.12, height: size * 0.84)
             case .hexagon:
                 HexagonPolygon()
                     .fill(badgeFill)
+                    .overlay(HexagonPolygon().stroke((accentColor ?? .clear).opacity(0.45), lineWidth: accentColor != nil ? 1 : 0))
                     .frame(width: size, height: size)
             }
 
@@ -155,6 +217,7 @@ struct MonochromeFeatureGrid: View {
     let items: [FeatureCardItem]
     let isDark: Bool
     var columnsCount: Int = 2
+    var accent: Color? = nil
 
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 12), count: max(1, columnsCount))
@@ -163,7 +226,7 @@ struct MonochromeFeatureGrid: View {
     var body: some View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(items) { item in
-                MonochromeFeatureCard(item: item, isDark: isDark)
+                MonochromeFeatureCard(item: item, isDark: isDark, fallbackAccent: accent)
             }
         }
     }
@@ -172,6 +235,11 @@ struct MonochromeFeatureGrid: View {
 struct MonochromeFeatureCard: View {
     let item: FeatureCardItem
     let isDark: Bool
+    var fallbackAccent: Color? = nil
+
+    private var effectiveAccent: Color? {
+        item.tint ?? fallbackAccent
+    }
 
     private var primaryText: Color {
         isDark ? Color.white.opacity(0.95) : Color(white: 0.08)
@@ -186,13 +254,16 @@ struct MonochromeFeatureCard: View {
     }
 
     private var cardBorder: Color {
-        isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
+        if let effectiveAccent {
+            return effectiveAccent.opacity(isDark ? 0.22 : 0.18)
+        }
+        return isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                MonochromeBadgeShape(shape: item.shape, icon: item.icon, isDark: isDark, size: 32)
+                MonochromeBadgeShape(shape: item.shape, icon: item.icon, isDark: isDark, size: 32, accentColor: effectiveAccent)
 
                 Text(item.title)
                     .font(.system(size: 13.5, weight: .semibold))

@@ -42,9 +42,9 @@
     "alternateName": "White Dictate",
     "operatingSystem": "macOS 15.0 or later (Apple Silicon)",
     "applicationCategory": "UtilitiesApplication",
-    "softwareVersion": "2.0.0",
+    "softwareVersion": "2.1.0",
     "url": "https://anbumathivendan.github.io/WhiteDictate/",
-    "downloadUrl": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.0.0/WhiteDictate-2.0.0-macOS-arm64.dmg",
+    "downloadUrl": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.dmg",
     "license": "https://opensource.org/licenses/MIT",
     "offers": {
       "@type": "Offer",
@@ -63,6 +63,7 @@
   <div class="aurora" aria-hidden="true">
     <div class="orb orb-1"></div>
     <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
   </div>
 
   <header class="nav-wrap">
@@ -73,9 +74,11 @@
       </a>
       <div class="nav-links">
         <a href="#features">Features</a>
+        <a href="#workflows">Workflows</a>
         <a href="#install">Install</a>
-        <a href="#release">Release Notes</a>
-        <a class="nav-github" href="https://github.com/AnbumathiVendan/WhiteDictate" target="_blank" rel="noopener">GitHub</a>
+        <a href="#faq">FAQ</a>
+        <a href="#release">Releases</a>
+        <a class="nav-github" href="https://github.com/AnbumathiVendan/WhiteDictate" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
     </nav>
   </header>
@@ -84,94 +87,260 @@
     <section class="hero">
       <div class="hero-badge">
         <span class="dot"></span>
-        <span id="version-pill">Latest v2.0.0 • Apple Silicon macOS</span>
+        <span id="version-pill">Latest v2.1.0 • Apple Silicon macOS</span>
       </div>
 
-      <h1>Speak naturally.<br />Private dictation, perfected.</h1>
+      <h1>Dictate, record meetings,<br /><span class="hero-gradient">transcribe everything on Mac.</span></h1>
       <p class="hero-sub">
-        WhiteDictate runs <strong>fast local speech models</strong> on Apple Metal—or macOS built-in speech—for instant live transcription, smart AI polishing, and one-keystroke Markdown notes, with zero audio ever leaving your Mac.
+        WhiteDictate (White Dictate) runs fast <strong>local speech models</strong> and <strong>speaker diarization</strong> natively on Apple Silicon, or zero-download <strong>Apple Built-in Speech</strong>. Dictate anywhere, record Zoom &amp; Meet with live AI Q&amp;A, batch-transcribe media, and organize notes—100% free &amp; open source.
       </p>
 
       <div class="cta-row">
-        <a id="download-dmg-btn" class="btn-primary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.0.0/WhiteDictate-2.0.0-macOS-arm64.dmg">
+        <a id="download-dmg-btn" class="btn-primary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.dmg">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span id="download-dmg-label">Download v2.0.0 (.dmg • 7 MB)</span>
+          <span id="download-dmg-label">Download v2.1.0 (.dmg • 9 MB)</span>
         </a>
-        <a id="download-zip-btn" class="btn-secondary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.0.0/WhiteDictate-2.0.0-macOS-arm64.zip">
+        <a id="download-zip-btn" class="btn-secondary" href="https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.zip">
           <span id="download-zip-label">Download .zip Archive</span>
         </a>
       </div>
-      <p class="meta-line" id="release-meta">Requires Apple Silicon (M1 or later) • macOS 15.0 or later • Free &amp; MIT Licensed</p>
 
-      <div class="dock-showcase" aria-label="WhiteDictate live floating dock preview">
-        <div class="transcript-drawer">
-          <span class="committed">Hey team, I'll send the updated notes right after lunch 😊</span><span class="tentative"> Let's catch up at 3 PM.</span>
+      <div class="brew-bar">
+        <span class="brew-label">Homebrew</span>
+        <code id="brew-cmd">brew tap AnbumathiVendan/tap &amp;&amp; brew trust anbumathivendan/tap &amp;&amp; brew install --cask whitedictate</code>
+      </div>
+
+      <p class="meta-line" id="release-meta">Requires Apple Silicon (M1 or later) • macOS 15.0+ • Free &amp; MIT Licensed</p>
+
+      <!-- MacWhisper-style Workspace App Showcase -->
+      <div class="studio-mockup" aria-label="WhiteDictate workspace preview">
+        <div class="mockup-titlebar">
+          <div class="traffic-lights" aria-hidden="true">
+            <span class="tl red"></span>
+            <span class="tl yellow"></span>
+            <span class="tl green"></span>
+          </div>
+          <div class="mockup-nav-arrows" aria-hidden="true">
+            <span>‹</span><span>›</span>
+          </div>
+          <div class="mockup-tabs">
+            <span class="m-tab active">Transcript</span>
+            <span class="m-tab">Summary</span>
+            <span class="m-tab">Chat</span>
+          </div>
+          <div class="mockup-actions">
+            <span class="m-chip">Side-by-Side</span>
+            <span class="m-chip primary">Export .srt / .docx ▾</span>
+          </div>
         </div>
-        <div class="floating-dock">
-          <div class="dock-left">
-            <div class="dock-emblem">
-              <img src="assets/icon.png" alt="" />
+
+        <div class="mockup-body">
+          <aside class="mockup-sidebar">
+            <div class="ms-item">Home</div>
+            <div class="ms-item active">Transcriptions</div>
+            <div class="ms-item">Meetings</div>
+            <div class="ms-item">Dictations</div>
+            <div class="ms-item">Notetaker</div>
+            <div class="ms-divider"></div>
+            <div class="ms-label">PEOPLE</div>
+            <div class="ms-person"><span class="avatar a-blue">S</span> Sam</div>
+            <div class="ms-person"><span class="avatar a-purple">A</span> Ari</div>
+            <div class="ms-person"><span class="avatar a-green">R</span> Ryan</div>
+          </aside>
+
+          <div class="mockup-canvas">
+            <div class="seg-block">
+              <div class="seg-head"><span class="spk spk-blue">Sam</span><span class="ts">00:05 – 01:30</span></div>
+              <p>We’re running full speaker separation and live transcription locally on Apple Silicon with zero audio sent to any server.</p>
             </div>
-            <div class="dock-status">
-              <span class="dock-mode">DICTATE</span>
-              <span class="dock-timer">0:08</span>
+            <div class="seg-block">
+              <div class="seg-head"><span class="spk spk-purple">Ari</span><span class="ts">01:31 – 02:14</span></div>
+              <p>And users can ask AI questions mid-meeting, translate transcripts side-by-side, or drop 10 files at once for batch subtitles.</p>
+            </div>
+            <div class="seg-block">
+              <div class="seg-head"><span class="spk spk-green">Ryan</span><span class="ts">02:15 – 02:58</span></div>
+              <p>Plus press <kbd>⌥Q</kbd> or <kbd>⇧⌥Q</kbd> from any app with Card, Compact Pill, or Siri Sphere popups.</p>
+            </div>
+
+            <div class="mockup-player">
+              <span class="play-btn">▶</span>
+              <div class="player-track"><div class="player-fill"></div></div>
+              <span class="player-time">02:15 / 23:13 • 1.0×</span>
             </div>
           </div>
-          <div class="spectrum" aria-hidden="true">
-            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+
+          <aside class="mockup-inspector">
+            <div class="mi-label">CONTEXT CATEGORY</div>
+            <div class="mi-pill">Interview / Podcast</div>
+            <div class="mi-label">SPEAKER SEPARATION</div>
+            <div class="mi-badge blue">Sam • 12 segments</div>
+            <div class="mi-badge purple">Ari • 9 segments</div>
+            <div class="mi-badge green">Ryan • 6 segments</div>
+            <div class="mi-label">TRANSLATION</div>
+            <div class="mi-pill subtle">Side-by-Side Ready</div>
+          </aside>
+        </div>
+
+        <!-- Floating Dictation Pill anchored below showcase -->
+        <div class="dock-showcase" aria-label="WhiteDictate live floating dock preview">
+          <div class="transcript-drawer">
+            <span class="committed">Hey team, sending the structured meeting notes and .srt subtitles now</span><span class="tentative"> — let’s sync at 3 PM.</span>
           </div>
-          <div class="dock-actions">
-            <span class="dock-done">✓</span>
-            <span class="dock-cancel">✕</span>
+          <div class="floating-dock">
+            <div class="dock-left">
+              <div class="dock-emblem">
+                <img src="assets/icon.png" alt="" />
+              </div>
+              <div class="dock-status">
+                <span class="dock-mode">AI DICTATE • PILL</span>
+                <span class="dock-timer">0:08</span>
+              </div>
+            </div>
+            <div class="spectrum" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div class="dock-actions">
+              <span class="dock-done">✓</span>
+              <span class="dock-cancel">✕</span>
+            </div>
           </div>
         </div>
+      </div>
+
+      <div class="trust-strip">
+        <span>On-Device Apple Metal</span>
+        <span>Sortformer Speaker Diarization</span>
+        <span>8+ AI Providers (BYO Key)</span>
+        <span>SRT, VTT, DOCX, PDF &amp; MD Exports</span>
+        <span>Zero Subscriptions</span>
       </div>
     </section>
 
     <section id="features" class="section">
       <div class="section-head">
-        <h2>Built for speed, clarity, and control</h2>
-        <p>Everything you need for daily voice writing without subscriptions or vendor lock-in.</p>
+        <h2>Everything you need to capture &amp; shape voice on Mac</h2>
+        <p>Fast everyday dictation, automatic meeting notes, speaker-separated media transcription, and Obsidian-ready Markdown—built native in Swift.</p>
       </div>
 
       <div class="grid">
-        <article class="card">
-          <div class="card-icon">🎙️</div>
+        <article class="card accent-blue">
+          <div class="card-icon blue">🎙️</div>
           <h3>Local Models &amp; Apple Speech</h3>
-          <p>Run fast local <code>.gguf</code> models on Apple Metal or zero-download <strong>Apple Built-in Speech</strong>, with multilingual detection and <strong>Voice Translation</strong>.</p>
+          <p>Run fast local <code>.gguf</code> models (Parakeet, Whisper, Moonshine, Cohere) on Apple Metal or zero-download <strong>Apple Built-in Speech</strong> with multilingual support.</p>
         </article>
-        <article class="card">
-          <div class="card-icon">✨</div>
-          <h3>AI, Backup Keys &amp; App Profiles</h3>
-          <p>Use <code>⌥Q</code> for raw text or <code>⇧⌥Q</code> for <strong>Gemini, OpenAI, Claude, Groq, OpenRouter, Mistral, DeepSeek, or Ollama</strong>—with backup-key 429 cooldowns and automatic <strong>Smart App Profiles</strong>.</p>
+        <article class="card accent-green">
+          <div class="card-icon green">📹</div>
+          <h3>Meetings &amp; Audio Transcriber</h3>
+          <p>Auto-detect Zoom, Meet, Teams, and Discord calls with per-app Blacklist, capture system audio only from any app (lectures/YouTube), and hide from screen share.</p>
         </article>
-        <article class="card">
-          <div class="card-icon">🎨</div>
-          <h3>Card, Pill &amp; Sphere Popups</h3>
-          <p>Switch floating overlays between <strong>Classic Card</strong>, <strong>Compact Pill</strong>, or <strong>Siri Sphere</strong>, pick any custom accent color, and transform highlighted text with <code>⌥1</code>–<code>⌥3</code>.</p>
+        <article class="card accent-indigo">
+          <div class="card-icon indigo">👥</div>
+          <h3>Speaker Recognition &amp; People</h3>
+          <p>Separate speakers locally with <strong>Sortformer v2.1</strong>, rename speakers (<code>Sam</code>, <code>Ari</code>), browse by Person across transcripts, and organize with Folders.</p>
         </article>
-        <article class="card">
-          <div class="card-icon">📝</div>
-          <h3>Editable Markdown Notetaker</h3>
-          <p>Press <code>⌥N</code> (Hold, Tap, or Smart Toggle), edit Markdown notes directly inside the popup preview, save <code>.md</code> with <code>⌘⏎</code>, or discard safely.</p>
+        <article class="card accent-purple">
+          <div class="card-icon purple">✨</div>
+          <h3>BYO AI Cleanup &amp; Translation</h3>
+          <p>Connect <strong>Gemini, OpenAI, Claude, Groq, OpenRouter, Mistral, DeepSeek, or Ollama</strong>—with backup-key failover, live Q&amp;A, <strong>Voice Translation</strong>, and <strong>Smart App Profiles</strong>.</p>
         </article>
-        <article class="card">
-          <div class="card-icon">⚡</div>
-          <h3>Dictionary, Snippets &amp; Backup</h3>
-          <p>Auto-learn custom words from manual edits, expand spoken <strong>Voice Snippets</strong>, silence Mac audio while dictating, and export/restore <code>.json</code> backups.</p>
+        <article class="card accent-amber">
+          <div class="card-icon amber">📂</div>
+          <h3>Batch Queue &amp; Pro Exports</h3>
+          <p>Drag &amp; drop audio/video files anywhere or automate via <strong>Watch Folder</strong>. Export with timestamps to <code>.srt</code>, <code>.vtt</code>, <code>.docx</code>, <code>.pdf</code>, <code>.md</code>, <code>.html</code>, and <code>.json</code>.</p>
         </article>
-        <article class="card">
-          <div class="card-icon">🔒</div>
-          <h3>Privacy-First &amp; WPM Stats</h3>
-          <p>AES-GCM encrypted API keys (<code>0600</code>), password-field exclusion, WPM &amp; time-saved history stats, and SHA-256 verified GitHub updates.</p>
+        <article class="card accent-teal">
+          <div class="card-icon teal">🔒</div>
+          <h3>Privacy-First Vault &amp; Popups</h3>
+          <p>Switch overlays between <strong>Card, Pill, or Siri Sphere</strong>. Edit Markdown inline (<code>⌥N</code>), protect password fields, encrypt API keys locally (AES-GCM), and back up in <code>.json</code>.</p>
         </article>
+      </div>
+    </section>
+
+    <section id="workflows" class="section">
+      <div class="section-head">
+        <h2>Designed like a pro Mac studio</h2>
+        <p>Clean workflows from quick keystrokes to hour-long interviews and team calls.</p>
+      </div>
+
+      <div class="spotlights">
+        <div class="spotlight-row">
+          <div class="spotlight-copy">
+            <span class="spot-eyebrow green">MEETINGS &amp; SPEAKERS</span>
+            <h3>Record calls cleanly, ask AI live, and split voices locally</h3>
+            <p>WhiteDictate detects when Zoom, Google Meet, Teams, or Discord launches (unless blacklisted) and records both your mic and system audio cleanly. Ask questions mid-call, generate structured summaries, and separate voices locally with Sortformer.</p>
+            <ul class="spot-list">
+              <li>Capture app-specific audio (YouTube / Lectures) without mic bleed</li>
+              <li>Exclude specific apps automatically with per-app Blacklist</li>
+              <li>Hide floating recorder windows automatically during screen sharing</li>
+            </ul>
+          </div>
+          <div class="spotlight-panel">
+            <div class="sp-card">
+              <div class="sp-row"><span>🎙️ Mic + System Audio</span><strong>Active</strong></div>
+              <div class="sp-row"><span>👥 Sortformer Speakers</span><strong>3 detected</strong></div>
+              <div class="sp-row"><span>💬 Live AI Question</span><strong>“List decisions” → Ready</strong></div>
+              <div class="sp-row"><span>🙈 Screen-Share Privacy</span><strong>Hidden automatically</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="spotlight-row reverse">
+          <div class="spotlight-copy">
+            <span class="spot-eyebrow blue">SYSTEM-WIDE DICTATION</span>
+            <h3>Your popup, your shortcut, zero clipboard clutter</h3>
+            <p>Hold or tap <code>⌥Q</code> for pure speech-to-text, or <code>⇧⌥Q</code> for AI-formatted emails, code prompts, and lists. Pick between <strong>Classic Card</strong>, <strong>Compact Pill</strong>, or <strong>Siri Sphere</strong>, choose any accent palette, and preserve your clipboard automatically.</p>
+            <ul class="spot-list">
+              <li>Smart App Profiles auto-switch styles for Mail, Slack, and Editors</li>
+              <li>Teach Dictionary custom words &amp; expandable Voice Snippets</li>
+              <li>Auto-pause music/media while speaking and restore cleanly</li>
+            </ul>
+          </div>
+          <div class="spotlight-panel">
+            <div class="sp-pills">
+              <div class="style-chip active"><strong>Classic Card</strong><span>Live drawer + meter</span></div>
+              <div class="style-chip"><strong>Compact Pill</strong><span>Minimal HUD bar</span></div>
+              <div class="style-chip"><strong>Siri Sphere</strong><span>Glowing orbital orb</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="spotlight-row">
+          <div class="spotlight-copy">
+            <span class="spot-eyebrow purple">BATCH FILES &amp; SUBTITLES</span>
+            <h3>Drop 10 recordings at once. Export subtitles in seconds.</h3>
+            <p>Drag podcasts, interviews, lectures, or video files onto any window in WhiteDictate. Queue sequential transcription, monitor Watch Folders, inspect synced waveforms at <code>0.25×–3.0×</code> speed, translate side-by-side, and export to <code>.srt</code>, <code>.vtt</code>, <code>.docx</code>, <code>.pdf</code>, or Markdown.</p>
+          </div>
+          <div class="spotlight-panel">
+            <div class="sp-card">
+              <div class="sp-row"><span>🎬 Lecture_Part_1.mp4</span><strong>SRT + VTT Ready</strong></div>
+              <div class="sp-row"><span>🎧 Founder_Interview.m4a</span><strong>4 Speakers Named</strong></div>
+              <div class="sp-row"><span>🌐 Side-by-Side Translation</span><strong>Original + Target</strong></div>
+              <div class="sp-row"><span>📁 Saved Folder</span><strong>Synced to Workspace</strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="compare-banner">
+        <div>
+          <span class="spot-eyebrow indigo">FREE &amp; OPEN SOURCE</span>
+          <h2>Pro features, $0 price tag</h2>
+          <p>Why pay recurring dictation subscriptions or locked Pro licenses? Run Parakeet, Whisper, and Sortformer locally for free, bring your own API keys only when you want Cloud AI, and inspect every line on GitHub.</p>
+        </div>
+        <div class="compare-badges">
+          <div class="c-stat"><strong>$0</strong><span>MIT License Forever</span></div>
+          <div class="c-stat"><strong>100%</strong><span>Local Audio Privacy</span></div>
+          <div class="c-stat"><strong>8+</strong><span>Export Formats</span></div>
+        </div>
       </div>
     </section>
 
     <section id="install" class="section">
       <div class="section-head">
-        <h2>First-Time Setup</h2>
-        <p>Open-source macOS builds are ad-hoc signed. One quick command clears macOS Gatekeeper.</p>
+        <h2>Install in under a minute</h2>
+        <p>Open-source macOS builds are ad-hoc signed. Clear macOS Gatekeeper once and stay updated inside the app.</p>
       </div>
 
       <div class="steps">
@@ -179,7 +348,7 @@
           <span class="step-num">1</span>
           <div>
             <h3>Install WhiteDictate.app</h3>
-            <p>Install via Homebrew (<code>brew tap AnbumathiVendan/tap &amp;&amp; brew trust anbumathivendan/tap &amp;&amp; brew install --cask whitedictate</code>) or open the downloaded <code>.dmg</code> and drag <strong>WhiteDictate.app</strong> into <strong>Applications</strong>.</p>
+            <p>Install via Homebrew (<code>brew tap AnbumathiVendan/tap &amp;&amp; brew trust anbumathivendan/tap &amp;&amp; brew install --cask whitedictate</code>) or download the <code>.dmg</code> above and drag <strong>WhiteDictate.app</strong> into <strong>Applications</strong>.</p>
           </div>
         </div>
         <div class="step-card">
@@ -196,8 +365,8 @@
         <div class="step-card">
           <span class="step-num">3</span>
           <div>
-            <h3>Welcome Guide Setup</h3>
-            <p>Follow the monochrome 6-step Welcome Guide to review Privacy &amp; Terms, pick a local model or Apple Built-in Speech, set hotkeys, optionally connect AI &amp; Notetaker, grant permissions, and test dictating live.</p>
+            <h3>7-Step Guided Welcome</h3>
+            <p>Walk through Privacy &amp; Consent, pick a local speech model or Apple Built-in Speech, choose your popup style &amp; hotkey, optionally add AI keys, download the Sortformer speaker model for Meetings, set up your Markdown Notes folder, and test dictating live.</p>
           </div>
         </div>
       </div>
@@ -221,19 +390,19 @@
         <h2>Frequently Asked Questions</h2>
         <p>Quick answers about WhiteDictate (White Dictate) for Apple Silicon Macs.</p>
       </div>
-      <div class="steps">
-        <article class="card">
-          <h3>What is WhiteDictate (White Dictate)?</h3>
-          <p>WhiteDictate is a free, MIT-licensed macOS voice dictation app for Apple Silicon (M1 or later) that runs local speech models on Apple Metal or Apple Built-in Speech, with optional AI cleanup, Voice Translation, Smart App Profiles, and an editable Markdown Notetaker.</p>
-        </article>
-        <article class="card">
-          <h3>Is WhiteDictate free and private?</h3>
-          <p>Yes. Speech models run locally on your Mac with zero telemetry or user accounts. Optional Cloud AI post-processing (Gemini, OpenAI, Claude, Groq, OpenRouter, Mistral, DeepSeek) only runs when you add your own API key, stored encrypted with AES-GCM on your Mac.</p>
-        </article>
-        <article class="card">
-          <h3>How do I install WhiteDictate on macOS?</h3>
-          <p>Download the latest <code>.dmg</code> from this site or GitHub Releases, drag <strong>WhiteDictate.app</strong> into <strong>Applications</strong>, clear Gatekeeper once with <code>xattr -cr /Applications/WhiteDictate.app</code> (or right-click → Open), and update anytime from <strong>General → Check for Updates</strong>.</p>
-        </article>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>What is WhiteDictate (White Dictate)?</summary>
+          <p>WhiteDictate is a free, MIT-licensed macOS voice dictation app for Apple Silicon (M1 or later) that runs local speech models on Apple Metal or Apple Built-in Speech, with optional AI cleanup, Voice Translation, Smart App Profiles, Meeting Recording with speaker diarization, and an editable Markdown Notetaker.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Is WhiteDictate free and private?</summary>
+          <p>Yes. Speech models and Sortformer speaker separation run locally on your Mac with zero telemetry or user accounts. Optional Cloud AI post-processing (Gemini, OpenAI, Claude, Groq, OpenRouter, Mistral, DeepSeek) only runs when you add your own API key, stored encrypted with AES-GCM on your Mac.</p>
+        </details>
+        <details class="faq-item">
+          <summary>How do I install WhiteDictate on macOS?</summary>
+          <p>Download the latest <code>.dmg</code> from this site or GitHub Releases (or install via Homebrew), drag <strong>WhiteDictate.app</strong> into <strong>Applications</strong>, clear Gatekeeper once with <code>xattr -cr /Applications/WhiteDictate.app</code> (or right-click → Open), and update anytime from <strong>General → Check for Updates</strong>.</p>
+        </details>
       </div>
     </section>
   </main>

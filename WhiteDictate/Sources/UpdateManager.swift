@@ -38,6 +38,14 @@ final class UpdateManager: NSObject, ObservableObject {
     private static let pendingWhatsNewURLKey = "WhiteDictatePendingWhatsNewURL"
 
     private static let builtInChangelog: [String: String] = [
+        "2.1.0": """
+        • Studio Workspace Home: quick-launch Voice Memos, Meetings, File Transcriptions, Models, spacious Folders & People cards, drag-scroll carousels, and global file drop across any tab
+        • Meeting Recorder & Audio Transcriber: auto-detect Zoom, Google Meet, Microsoft Teams, and Discord (with per-app Blacklist and screen-share hide), record app-specific audio, ask AI live mid-meeting, and separate speakers locally with Sortformer v2.1
+        • Rich Transcript Viewer & Multi-Format Exports: synced playback bar (0.25x–3.0x speed, M4A packet-duration fix), Side-by-Side translation, Summary, Enter-to-send Chat AI, and .srt / .vtt / .docx / .pdf / .md / .html / .json exports
+        • Batch File Queue & Watch Folder: drag & drop multiple audio/video files sequentially or auto-transcribe dropped recordings with sidecar .md output
+        • Dictations, Notetaker, History & Safety: dedicated Dictations archive, History click-to-highlight navigation, multi-select Shift+Click actions, delete confirmations everywhere, Back/Forward titlebar arrows, and collapsible sidebar sections
+        • Colorful 7-Step Welcome Guide & Main Window Launch: direct Sortformer setup in Meetings step, full-setup .json backup/restore, refreshed macOS Menu Bar, and automatic Home launch on app start
+        """,
         "2.0.0": """
         • Smart App Profiles: automatically switch Normal Dictation, AI Dictation, or Custom Styles per Mac app
         • Voice Translation Mode: dictate in one language and output in another (on-device Whisper for English or AI for any target language)

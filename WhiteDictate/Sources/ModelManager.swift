@@ -124,6 +124,28 @@ struct ModelDownloadProgress {
     var totalBytes: Int64
 }
 
+struct DiarizationModelInfo: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let filename: String
+    let downloadURL: URL
+    let sizeBytes: Int64
+    let summary: String
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+    }
+
+    static let sortformer = DiarizationModelInfo(
+        id: "sortformer-4spk-v2.1",
+        name: "Sortformer v2.1 Speaker Diarizer",
+        filename: "diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf",
+        downloadURL: URL(string: "https://huggingface.co/handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf/resolve/main/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf?download=true")!,
+        sizeBytes: 145_752_064,
+        summary: "Identifies who spoke when (Person 1–4) locally on Apple Metal for meetings and files."
+    )
+}
+
 @MainActor
 final class ModelManager: NSObject, ObservableObject {
     nonisolated static let appleSpeechModelToken = "apple-macos-speech"
@@ -214,7 +236,7 @@ final class ModelManager: NSObject, ObservableObject {
 
     var installedCustomModels: [InstalledCustomModel] {
         _ = diskRefreshTick
-        let catalogNames = Set(DictationModelInfo.catalog.map(\.filename))
+        let catalogNames = Set(DictationModelInfo.catalog.map(\.filename)).union([DiarizationModelInfo.sortformer.filename])
         var results: [InstalledCustomModel] = []
         if let files = try? FileManager.default.contentsOfDirectory(at: modelsDir, includingPropertiesForKeys: nil) {
             for url in files where url.pathExtension.lowercased() == "gguf" && !catalogNames.contains(url.lastPathComponent) {
@@ -362,6 +384,43 @@ final class ModelManager: NSObject, ObservableObject {
             } else {
                 settingsStore.settings.modelPath = ""
             }
+        }
+        diskRefreshTick += 1
+    }
+
+    // MARK: - Speaker Diarizer (Sortformer v2.1)
+
+    var diarizerURL: URL {
+        modelsDir.appendingPathComponent(DiarizationModelInfo.sortformer.filename)
+    }
+
+    var isDiarizerInstalled: Bool {
+        _ = diskRefreshTick
+        return FileManager.default.fileExists(atPath: diarizerURL.path)
+    }
+
+    var diarizerPathIfInstalled: String? {
+        isDiarizerInstalled ? diarizerURL.path : nil
+    }
+
+    func downloadDiarizer() {
+        let m = DiarizationModelInfo.sortformer
+        guard activeDownloads[m.id] == nil else { return }
+        lastError = nil
+        activeDownloads[m.id] = ModelDownloadProgress(
+            fractionCompleted: 0,
+            writtenBytes: 0,
+            totalBytes: m.sizeBytes
+        )
+        let task = urlSession.downloadTask(with: m.downloadURL)
+        tasksByID[m.id] = task
+        metaByTaskID[task.taskIdentifier] = (m.id, m.filename, m.sizeBytes, false)
+        task.resume()
+    }
+
+    func deleteDiarizer() {
+        if FileManager.default.fileExists(atPath: diarizerURL.path) {
+            try? FileManager.default.removeItem(at: diarizerURL)
         }
         diskRefreshTick += 1
     }

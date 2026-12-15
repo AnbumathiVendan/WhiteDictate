@@ -263,11 +263,16 @@ struct SearchScrollContainer<Content: View>: View {
             withAnimation(.easeInOut(duration: 0.28)) {
                 proxy.scrollTo(target, anchor: .center)
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    proxy.scrollTo(target, anchor: .center)
+                }
+            }
             withAnimation(.easeOut(duration: 0.18)) {
                 highlightedAnchor = target
             }
             pendingAnchor = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.7) {
                 withAnimation(.easeOut(duration: 0.45)) {
                     if highlightedAnchor == target {
                         highlightedAnchor = nil

@@ -11,8 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var modelManager: ModelManager!
     private var secretsStore: AISecretsStore!
     private var notetakerManager: NotetakerManager!
+    private var documentStore: TranscriptDocumentStore!
     private var updateManager: UpdateManager!
     private var fileTranscriber = FileTranscriber()
+    private var meetingCoordinator: MeetingCoordinator!
+    private var meetingPanelController: LiveMeetingPanelController!
+    private var meetingMonitor: MeetingMonitor!
+    private var watchFolderService: WatchFolderService!
     private var navigation: AppWindowNavigation!
 
     private var statusItem: NSStatusItem!
@@ -33,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let models = ModelManager(settingsStore: settings)
         let secrets = AISecretsStore()
         let notetaker = NotetakerManager(settingsStore: settings)
+        let docs = TranscriptDocumentStore()
+        notetaker.documentStore = docs
+        fileTranscriber.documentStore = docs
         let dictCoordinator = DictationCoordinator(
             settingsStore: settings,
             historyStore: history,
@@ -43,9 +51,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let updater = UpdateManager(settingsStore: settings) { [weak dictCoordinator] in
             dictCoordinator?.state == .idle
         }
+        let meetingCoord = MeetingCoordinator(
+            settingsStore: settings,
+            secretsStore: secrets,
+            modelManager: models,
+            historyStore: history,
+            notetakerManager: notetaker
+        )
+        meetingCoord.documentStore = docs
+        let monitor = MeetingMonitor(
+            settingsStore: settings,
+            isBusy: { [weak dictCoordinator, weak meetingCoord] in
+                (dictCoordinator?.state != .idle) || (meetingCoord?.state != .idle)
+            },
+            onDetected: { [weak meetingCoord] appName, autoStart in
+                meetingCoord?.presentCallDetectedPrompt(appName: appName, autoStart: autoStart)
+            }
+        )
+        let panelCtrl = LiveMeetingPanelController(
+            meetingCoordinator: meetingCoord,
+            settingsStore: settings,
+            modelManager: models,
+            onDismissMonitor: { [weak monitor] in
+                monitor?.dismissDetection()
+            },
+            onBlacklistApp: { [weak monitor] appName in
+                monitor?.blacklistAndDismiss(appName: appName)
+            }
+        )
+        meetingCoord.onOpenPanelRequested = { [weak panelCtrl] in
+            panelCtrl?.show()
+        }
+        meetingCoord.onClosePanelRequested = { [weak panelCtrl] in
+            panelCtrl?.hide()
+        }
+        let watcher = WatchFolderService(
+            settingsStore: settings,
+            secretsStore: secrets,
+            modelManager: models,
+            historyStore: history,
+            fileTranscriber: fileTranscriber
+        )
         let nav = AppWindowNavigation(
             showWelcome: !settings.settings.hasCompletedOnboarding,
-            selectedTab: 0
+            selectedTab: 8
         )
 
         self.settingsStore = settings
@@ -54,8 +103,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.modelManager = models
         self.secretsStore = secrets
         self.notetakerManager = notetaker
+        self.documentStore = docs
         self.coordinator = dictCoordinator
         self.updateManager = updater
+        self.meetingCoordinator = meetingCoord
+        self.meetingPanelController = panelCtrl
+        self.meetingMonitor = monitor
+        self.watchFolderService = watcher
         self.navigation = nav
 
         hotkeys.onStartRecording = { [weak dictCoordinator] in
@@ -122,11 +176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !AudioRecorder.hasPermission() {
                 AudioRecorder.requestPermission { _ in }
             }
-            // Surface What's New after an update (user can click Enable to open the visual Accessibility guide).
-            if justUpdated {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                    self?.openMainWindow(tab: 0)
-                }
+            let launchTab = justUpdated ? 0 : 8
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
+                self?.openMainWindow(tab: launchTab)
             }
         }
 
@@ -166,6 +218,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let welcomeItem = appMenu.addItem(withTitle: "Show Welcome Guide", action: #selector(menuShowWelcome), keyEquivalent: "")
         welcomeItem.target = self
         appMenu.addItem(.separator())
+        let prefsItem = appMenu.addItem(withTitle: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        prefsItem.target = self
+        appMenu.addItem(.separator())
 
         // Keep standard Cut/Copy/Paste/SelectAll shortcuts active for text fields without a generic Edit top menu
         let editingItem = NSMenuItem(title: "Editing", action: nil, keyEquivalent: "")
@@ -190,7 +245,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Quit WhiteDictate", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
-        // 2. Dictate Menu
+        // 2. Navigate Menu
+        let navMenuItem = NSMenuItem()
+        mainMenu.addItem(navMenuItem)
+        let navMenu = NSMenu(title: "Navigate")
+        let backItem = navMenu.addItem(withTitle: "Back", action: #selector(menuNavigateBack), keyEquivalent: "[")
+        backItem.target = self
+        let forwardItem = navMenu.addItem(withTitle: "Forward", action: #selector(menuNavigateForward), keyEquivalent: "]")
+        forwardItem.target = self
+        navMenu.addItem(.separator())
+        let homeItem = navMenu.addItem(withTitle: "Home", action: #selector(menuOpenHome), keyEquivalent: "1")
+        homeItem.target = self
+        let transItem = navMenu.addItem(withTitle: "Transcriptions", action: #selector(menuOpenTranscribeFile), keyEquivalent: "2")
+        transItem.target = self
+        let meetingsNavItem = navMenu.addItem(withTitle: "Meetings", action: #selector(menuOpenMeetings), keyEquivalent: "3")
+        meetingsNavItem.target = self
+        let dictationsNavItem = navMenu.addItem(withTitle: "Dictations", action: #selector(menuOpenDictations), keyEquivalent: "4")
+        dictationsNavItem.target = self
+        let notetakerNavItem = navMenu.addItem(withTitle: "Notetaker", action: #selector(menuOpenNotetaker), keyEquivalent: "5")
+        notetakerNavItem.target = self
+        let historyNavItem = navMenu.addItem(withTitle: "History", action: #selector(menuOpenHistory), keyEquivalent: "6")
+        historyNavItem.target = self
+        navMenu.addItem(.separator())
+        let toggleSidebarItem = navMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(menuToggleSidebar), keyEquivalent: "s")
+        toggleSidebarItem.keyEquivalentModifierMask = [.command, .control]
+        toggleSidebarItem.target = self
+        let fsItem = navMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fsItem.keyEquivalentModifierMask = [.command, .control]
+        navMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        navMenuItem.submenu = navMenu
+
+        // 3. Dictate Menu
         let dictateMenuItem = NSMenuItem()
         mainMenu.addItem(dictateMenuItem)
         let dictateMenu = NSMenu(title: "Dictate")
@@ -198,90 +283,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startStopItem.target = self
         let startAIItem = dictateMenu.addItem(withTitle: "Start / Stop AI Dictation", action: #selector(menuToggleAIDictation), keyEquivalent: "")
         startAIItem.target = self
-        let startNoteItem = dictateMenu.addItem(withTitle: "Start / Stop Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
-        startNoteItem.target = self
         let pasteLastItem = dictateMenu.addItem(withTitle: "Paste Last Transcript", action: #selector(menuPasteLastTranscript), keyEquivalent: "")
         pasteLastItem.target = self
         let cancelItem = dictateMenu.addItem(withTitle: "Cancel Recording", action: #selector(menuCancelDictation), keyEquivalent: "")
         cancelItem.target = self
         dictateMenu.addItem(.separator())
-        let toggleSidebarItem = dictateMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(menuToggleSidebar), keyEquivalent: "s")
-        toggleSidebarItem.keyEquivalentModifierMask = [.command, .control]
-        toggleSidebarItem.target = self
-        let fsItem = dictateMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
-        fsItem.keyEquivalentModifierMask = [.command, .control]
+        let openDictationsItem = dictateMenu.addItem(withTitle: "Open Dictations Archive", action: #selector(menuOpenDictations), keyEquivalent: "")
+        openDictationsItem.target = self
+        let revealRecsItem = dictateMenu.addItem(withTitle: "Reveal Recordings Folder", action: #selector(menuRevealRecordings), keyEquivalent: "")
+        revealRecsItem.target = self
         dictateMenuItem.submenu = dictateMenu
 
-        // 3. Models Menu
-        let modelsMenuItem = NSMenuItem()
-        mainMenu.addItem(modelsMenuItem)
-        let modelsMenu = NSMenu(title: "Models")
-        let openModelsItem = modelsMenu.addItem(withTitle: "Manage Models…", action: #selector(menuOpenModels), keyEquivalent: "m")
-        openModelsItem.target = self
-        let revealModelItem = modelsMenu.addItem(withTitle: "Reveal Active Model in Finder", action: #selector(menuRevealActiveModel), keyEquivalent: "")
-        revealModelItem.target = self
-        modelsMenuItem.submenu = modelsMenu
+        // 4. Meetings & Audio Menu
+        let captureMenuItem = NSMenuItem()
+        mainMenu.addItem(captureMenuItem)
+        let captureMenu = NSMenu(title: "Meetings & Audio")
+        let recordMeetingItem = captureMenu.addItem(withTitle: "Start / Stop Meeting Recorder", action: #selector(menuToggleMeeting), keyEquivalent: "")
+        recordMeetingItem.target = self
+        let audioTransItem = captureMenu.addItem(withTitle: "Start / Stop Audio Transcriber", action: #selector(menuToggleAudioTranscriber), keyEquivalent: "")
+        audioTransItem.target = self
+        let startNoteItem = captureMenu.addItem(withTitle: "Start / Stop Voice Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
+        startNoteItem.target = self
+        captureMenu.addItem(.separator())
+        let openMeetingsItem = captureMenu.addItem(withTitle: "Meetings & Auto-Detect Blacklist…", action: #selector(menuOpenMeetings), keyEquivalent: "")
+        openMeetingsItem.target = self
+        let fileTabItem = captureMenu.addItem(withTitle: "Transcribe Audio / Video Files…", action: #selector(menuOpenTranscribeFile), keyEquivalent: "")
+        fileTabItem.target = self
+        captureMenu.addItem(.separator())
+        let chooseFolderItem = captureMenu.addItem(withTitle: "Choose Notes Storage Folder…", action: #selector(menuChooseNotesFolder), keyEquivalent: "")
+        chooseFolderItem.target = self
+        let revealNotesItem = captureMenu.addItem(withTitle: "Reveal Notes Folder", action: #selector(menuRevealNotesFolder), keyEquivalent: "")
+        revealNotesItem.target = self
+        captureMenuItem.submenu = captureMenu
 
-        // 4. AI Menu
-        let aiMenuItem = NSMenuItem()
-        mainMenu.addItem(aiMenuItem)
-        let aiMenu = NSMenu(title: "AI")
-        let openAIItem = aiMenu.addItem(withTitle: "AI Post-Processing…", action: #selector(menuOpenAI), keyEquivalent: "3")
+        // 5. AI & Models Menu
+        let aiModelsMenuItem = NSMenuItem()
+        mainMenu.addItem(aiModelsMenuItem)
+        let aiModelsMenu = NSMenu(title: "AI & Models")
+        let openModelsItem = aiModelsMenu.addItem(withTitle: "Speech & Speaker Models…", action: #selector(menuOpenModels), keyEquivalent: "m")
+        openModelsItem.target = self
+        let revealModelItem = aiModelsMenu.addItem(withTitle: "Reveal Active Model in Finder", action: #selector(menuRevealActiveModel), keyEquivalent: "")
+        revealModelItem.target = self
+        aiModelsMenu.addItem(.separator())
+        let openAIItem = aiModelsMenu.addItem(withTitle: "AI Post-Processing…", action: #selector(menuOpenAI), keyEquivalent: "")
         openAIItem.target = self
-        let openStylesItem = aiMenu.addItem(withTitle: "Custom Styles…", action: #selector(menuOpenCustomStyles), keyEquivalent: "4")
+        let openStylesItem = aiModelsMenu.addItem(withTitle: "Custom Styles & App Profiles…", action: #selector(menuOpenCustomStyles), keyEquivalent: "")
         openStylesItem.target = self
-        let openDictItem = aiMenu.addItem(withTitle: "Dictionary & Snippets…", action: #selector(menuOpenDictionary), keyEquivalent: "5")
+        let openDictItem = aiModelsMenu.addItem(withTitle: "Dictionary & Voice Snippets…", action: #selector(menuOpenDictionary), keyEquivalent: "")
         openDictItem.target = self
-        aiMenu.addItem(.separator())
+        let providerSubItem = NSMenuItem(title: "Active AI Provider", action: nil, keyEquivalent: "")
+        let providerMenu = NSMenu(title: "Active AI Provider")
         for provider in AIProviderKind.allCases {
-            let pItem = aiMenu.addItem(withTitle: "Use \(provider.displayName)", action: #selector(menuSelectAIProvider(_:)), keyEquivalent: "")
+            let pItem = providerMenu.addItem(withTitle: provider.displayName, action: #selector(menuSelectAIProvider(_:)), keyEquivalent: "")
             pItem.target = self
             pItem.representedObject = provider.rawValue
         }
-        aiMenuItem.submenu = aiMenu
+        providerSubItem.submenu = providerMenu
+        aiModelsMenu.addItem(providerSubItem)
+        aiModelsMenuItem.submenu = aiModelsMenu
 
-        // 5. Notetaker Menu
-        let notetakerMenuItem = NSMenuItem()
-        mainMenu.addItem(notetakerMenuItem)
-        let notetakerMenu = NSMenu(title: "Notetaker")
-        let openNotesTabItem = notetakerMenu.addItem(withTitle: "Open Notetaker…", action: #selector(menuOpenNotetaker), keyEquivalent: "2")
-        openNotesTabItem.target = self
-        let toggleNoteMenuItem = notetakerMenu.addItem(withTitle: "Use / Toggle Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
-        toggleNoteMenuItem.target = self
-        let chooseFolderItem = notetakerMenu.addItem(withTitle: "Choose Notes Storage Folder…", action: #selector(menuChooseNotesFolder), keyEquivalent: "")
-        chooseFolderItem.target = self
-        let revealNotesItem = notetakerMenu.addItem(withTitle: "Reveal Notes Folder", action: #selector(menuRevealNotesFolder), keyEquivalent: "")
-        revealNotesItem.target = self
-        notetakerMenuItem.submenu = notetakerMenu
-
-        // 6. Transcribe Menu
-        let transcribeMenuItem = NSMenuItem()
-        mainMenu.addItem(transcribeMenuItem)
-        let transcribeMenu = NSMenu(title: "Transcribe")
-        let fileTabItem = transcribeMenu.addItem(withTitle: "Transcribe Audio File…", action: #selector(menuOpenTranscribeFile), keyEquivalent: "6")
-        fileTabItem.target = self
-        transcribeMenuItem.submenu = transcribeMenu
-
-        // 7. History Menu
-        let historyMenuItem = NSMenuItem()
-        mainMenu.addItem(historyMenuItem)
-        let historyMenu = NSMenu(title: "History")
-        let historyTabItem = historyMenu.addItem(withTitle: "Open History", action: #selector(menuOpenHistory), keyEquivalent: "7")
-        historyTabItem.target = self
-        let revealRecsItem = historyMenu.addItem(withTitle: "Reveal Recordings Folder", action: #selector(menuRevealRecordings), keyEquivalent: "")
-        revealRecsItem.target = self
-        historyMenuItem.submenu = historyMenu
-
-        // 8. Settings Menu
+        // 6. Settings Menu
         let settingsMenuItem = NSMenuItem()
         mainMenu.addItem(settingsMenuItem)
         let settingsMenu = NSMenu(title: "Settings")
-        let generalItem = settingsMenu.addItem(withTitle: "General…", action: #selector(menuOpenSettings), keyEquivalent: "1")
+        let generalItem = settingsMenu.addItem(withTitle: "General Settings…", action: #selector(menuOpenSettings), keyEquivalent: "0")
         generalItem.target = self
-        let openSettingsItem = settingsMenu.addItem(withTitle: "Open Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
-        openSettingsItem.target = self
         let searchSettingsItem = settingsMenu.addItem(withTitle: "Search Settings…", action: #selector(menuFocusSettingsSearch), keyEquivalent: "f")
         searchSettingsItem.target = self
+        let backupItem = settingsMenu.addItem(withTitle: "Backup & Restore…", action: #selector(menuOpenBackupSettings), keyEquivalent: "")
+        backupItem.target = self
+        settingsMenu.addItem(.separator())
         let themeSubItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
         let themeMenu = NSMenu(title: "Theme")
         for theme in AppTheme.allCases {
@@ -291,8 +362,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         themeSubItem.submenu = themeMenu
         settingsMenu.addItem(themeSubItem)
-        settingsMenu.addItem(.separator())
-        settingsMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         settingsMenuItem.submenu = settingsMenu
 
         NSApp.mainMenu = mainMenu
@@ -306,6 +375,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenNotetaker() { openMainWindow(tab: 5) }
     @objc private func menuOpenCustomStyles() { openMainWindow(tab: 6) }
     @objc private func menuOpenDictionary() { openMainWindow(tab: 7) }
+    @objc private func menuOpenHome() { openMainWindow(tab: 8) }
+    @objc private func menuOpenMeetings() { openMainWindow(tab: 9) }
+    @objc private func menuOpenDictations() { openMainWindow(tab: 10) }
+    @objc private func menuNavigateBack() {
+        navigation.stepBack(documentStore: documentStore)
+    }
+    @objc private func menuNavigateForward() {
+        navigation.stepForward(documentStore: documentStore)
+    }
+    @objc private func menuOpenBackupSettings() {
+        openMainWindow(tab: 0)
+        navigation.settingsLocalState.pendingScrollAnchor = "backup_restore"
+    }
     @objc private func menuFocusSettingsSearch() {
         openMainWindow(tab: navigation.selectedTab)
         NotificationCenter.default.post(name: Notification.Name("WhiteDictateFocusSettingsSearch"), object: nil)
@@ -324,6 +406,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func menuToggleNotetaker() {
         coordinator.toggleOrStartNotetaker()
+    }
+
+    @objc private func menuToggleMeeting() {
+        if meetingCoordinator.state == .recording {
+            meetingCoordinator.stopAndSummarize()
+        } else if meetingCoordinator.state == .idle {
+            meetingCoordinator.startMeeting(appName: meetingMonitor.detectedAppName ?? "Meeting")
+        } else {
+            meetingPanelController.show()
+        }
+    }
+
+    @objc private func menuToggleAudioTranscriber() {
+        if meetingCoordinator.state == .recording {
+            meetingCoordinator.stopAndSummarize()
+        } else if meetingCoordinator.state == .idle {
+            meetingCoordinator.startAudioTranscriber(sourceLabel: "System Audio", targetApplicationBundleID: nil)
+        } else {
+            meetingPanelController.show()
+        }
     }
 
     @objc private func menuChooseNotesFolder() {
@@ -398,7 +500,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hotkeyManager: hotkeyManager,
             modelManager: modelManager,
             coordinator: coordinator,
+            meetingCoordinator: meetingCoordinator,
             updateManager: updateManager,
+            onRecordMeeting: { [weak self] in
+                self?.menuToggleMeeting()
+            },
             onOpenSettings: { [weak self] tab in
                 self?.openMainWindow(tab: tab)
             },
@@ -419,6 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             navigation.showWelcome = false
             navigation.selectedTab = tab
+            navigation.seedHistoryIfNeeded()
         }
 
         if NSApp.activationPolicy() != .regular {
@@ -438,7 +545,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     fileTranscriber: fileTranscriber,
                     secretsStore: secretsStore,
                     notetakerManager: notetakerManager,
+                    documentStore: documentStore,
                     coordinator: coordinator,
+                    meetingCoordinator: meetingCoordinator,
+                    watchFolderService: watchFolderService,
                     updateManager: updateManager,
                     navigation: navigation
                 )
@@ -512,8 +622,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 UserDefaults.standard.set(NSStringFromRect(win.frame), forKey: key)
             }
         }
-        let closeBlock: @Sendable (Notification) -> Void = { _ in
+        let closeBlock: @Sendable (Notification) -> Void = { [weak self] _ in
             Task { @MainActor in
+                self?.navigation.resetHistoryOnClose()
                 // Return to silent menu-bar-only mode once the window is closed
                 if NSApp.activationPolicy() != .accessory {
                     NSApp.setActivationPolicy(.accessory)

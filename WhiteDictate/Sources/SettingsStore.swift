@@ -405,6 +405,48 @@ struct WhiteDictateBackupPayload: Codable {
     let removeFillerWords: Bool
     let autoPauseMediaWhileDictating: Bool
     let playRecordingSounds: Bool
+    let meetingIncludeTimestamps: Bool
+    let meetingEnableDiarization: Bool
+    let meetingAutoDetectCalls: Bool
+    let meetingAutoStartWithoutPrompt: Bool
+    let watchFolderEnabled: Bool
+    let watchFolderPath: String
+    let fileIncludeTimestamps: Bool
+
+    // v2+ Extended Backup Fields (all optional for backwards-compatibility with v1 backups; never exports API keys)
+    var hotkeyKeyCode: UInt16?
+    var hotkeyModifiers: UInt64?
+    var aiHotkeyKeyCode: UInt16?
+    var aiHotkeyModifiers: UInt64?
+    var holdThresholdMs: Int?
+    var notetakerHotkeyKeyCode: UInt16?
+    var notetakerHotkeyModifiers: UInt64?
+    var notetakerActivationMode: ActivationMode?
+    var notetakerHoldThresholdMs: Int?
+    var pasteLastHotkeyKeyCode: UInt16?
+    var pasteLastHotkeyModifiers: UInt64?
+    var transformCleanHotkeyKeyCode: UInt16?
+    var transformCleanHotkeyModifiers: UInt64?
+    var transformPromptHotkeyKeyCode: UInt16?
+    var transformPromptHotkeyModifiers: UInt64?
+    var transformCustomHotkeyKeyCode: UInt16?
+    var transformCustomHotkeyModifiers: UInt64?
+    var aiProvider: AIProviderKind?
+    var aiModelByProvider: [String: String]?
+    var aiLocalBaseURL: String?
+    var aiIncludeCustomWordsInPrompt: Bool?
+    var appAwareAIFormatting: Bool?
+    var appleIntelligenceCleanup: Bool?
+    var aiUseParagraphContext: Bool?
+    var autoSuggestCustomWordsOnEdit: Bool?
+    var autoFailoverAIWithoutAsking: Bool?
+    var notetakerFolderPath: String?
+    var notetakerUseAIFormatting: Bool?
+    var saveRecordings: Bool?
+    var autoUpdateEnabled: Bool?
+    var meetingAutoDetectBlacklist: [String]?
+    var meetingHideFromScreenShare: Bool?
+    var folders: [TranscriptFolder]?
 }
 
 struct AccentColorPreset: Identifiable, Hashable {
@@ -627,6 +669,16 @@ struct AppSettings: Codable {
     var translationTargetLanguageCode: String
     var enableSmartAppProfiles: Bool
     var smartAppProfiles: [SmartAppProfile]
+    var meetingCaptureSystemAudio: Bool
+    var meetingAutoDetectCalls: Bool
+    var meetingAutoStartWithoutPrompt: Bool
+    var meetingIncludeTimestamps: Bool
+    var meetingEnableDiarization: Bool
+    var watchFolderEnabled: Bool
+    var watchFolderPath: String
+    var fileIncludeTimestamps: Bool
+    var meetingAutoDetectBlacklist: [String]
+    var meetingHideFromScreenShare: Bool
 
     enum CodingKeys: String, CodingKey {
         case modelPath, hotkeyKeyCode, hotkeyModifiers, aiHotkeyKeyCode, aiHotkeyModifiers
@@ -647,6 +699,10 @@ struct AppSettings: Codable {
         case overlayPopupStyle, accentColorHex, dictationLanguageCode, autoFailoverAIWithoutAsking
         case hasAcceptedPrivacyPolicy, privacyAcceptedAt
         case translationTargetLanguageCode, enableSmartAppProfiles, smartAppProfiles
+        case meetingCaptureSystemAudio, meetingAutoDetectCalls, meetingAutoStartWithoutPrompt
+        case meetingIncludeTimestamps, meetingEnableDiarization
+        case watchFolderEnabled, watchFolderPath, fileIncludeTimestamps
+        case meetingAutoDetectBlacklist, meetingHideFromScreenShare
     }
 
     init(
@@ -706,7 +762,17 @@ struct AppSettings: Codable {
         privacyAcceptedAt: Date? = nil,
         translationTargetLanguageCode: String = "same",
         enableSmartAppProfiles: Bool = false,
-        smartAppProfiles: [SmartAppProfile] = SmartAppProfile.starterProfiles
+        smartAppProfiles: [SmartAppProfile] = SmartAppProfile.starterProfiles,
+        meetingCaptureSystemAudio: Bool = true,
+        meetingAutoDetectCalls: Bool = true,
+        meetingAutoStartWithoutPrompt: Bool = false,
+        meetingIncludeTimestamps: Bool = true,
+        meetingEnableDiarization: Bool = true,
+        watchFolderEnabled: Bool = false,
+        watchFolderPath: String = "",
+        fileIncludeTimestamps: Bool = true,
+        meetingAutoDetectBlacklist: [String] = [],
+        meetingHideFromScreenShare: Bool = false
     ) {
         self.modelPath = modelPath
         self.hotkeyKeyCode = hotkeyKeyCode
@@ -765,6 +831,16 @@ struct AppSettings: Codable {
         self.translationTargetLanguageCode = translationTargetLanguageCode
         self.enableSmartAppProfiles = enableSmartAppProfiles
         self.smartAppProfiles = smartAppProfiles
+        self.meetingCaptureSystemAudio = meetingCaptureSystemAudio
+        self.meetingAutoDetectCalls = meetingAutoDetectCalls
+        self.meetingAutoStartWithoutPrompt = meetingAutoStartWithoutPrompt
+        self.meetingIncludeTimestamps = meetingIncludeTimestamps
+        self.meetingEnableDiarization = meetingEnableDiarization
+        self.watchFolderEnabled = watchFolderEnabled
+        self.watchFolderPath = watchFolderPath
+        self.fileIncludeTimestamps = fileIncludeTimestamps
+        self.meetingAutoDetectBlacklist = meetingAutoDetectBlacklist
+        self.meetingHideFromScreenShare = meetingHideFromScreenShare
     }
 
     init(from decoder: Decoder) throws {
@@ -846,6 +922,16 @@ struct AppSettings: Codable {
         translationTargetLanguageCode = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguageCode) ?? "same"
         enableSmartAppProfiles = try c.decodeIfPresent(Bool.self, forKey: .enableSmartAppProfiles) ?? false
         smartAppProfiles = try c.decodeIfPresent([SmartAppProfile].self, forKey: .smartAppProfiles) ?? SmartAppProfile.starterProfiles
+        meetingCaptureSystemAudio = try c.decodeIfPresent(Bool.self, forKey: .meetingCaptureSystemAudio) ?? true
+        meetingAutoDetectCalls = try c.decodeIfPresent(Bool.self, forKey: .meetingAutoDetectCalls) ?? true
+        meetingAutoStartWithoutPrompt = try c.decodeIfPresent(Bool.self, forKey: .meetingAutoStartWithoutPrompt) ?? false
+        meetingIncludeTimestamps = try c.decodeIfPresent(Bool.self, forKey: .meetingIncludeTimestamps) ?? true
+        meetingEnableDiarization = try c.decodeIfPresent(Bool.self, forKey: .meetingEnableDiarization) ?? true
+        watchFolderEnabled = try c.decodeIfPresent(Bool.self, forKey: .watchFolderEnabled) ?? false
+        watchFolderPath = try c.decodeIfPresent(String.self, forKey: .watchFolderPath) ?? ""
+        fileIncludeTimestamps = try c.decodeIfPresent(Bool.self, forKey: .fileIncludeTimestamps) ?? true
+        meetingAutoDetectBlacklist = try c.decodeIfPresent([String].self, forKey: .meetingAutoDetectBlacklist) ?? []
+        meetingHideFromScreenShare = try c.decodeIfPresent(Bool.self, forKey: .meetingHideFromScreenShare) ?? false
 
         if let savedAIKey = try c.decodeIfPresent(UInt16.self, forKey: .aiHotkeyKeyCode),
            let savedAIMods = try c.decodeIfPresent(UInt64.self, forKey: .aiHotkeyModifiers) {
@@ -1159,10 +1245,10 @@ final class SettingsStore: ObservableObject {
         shortcutConflictMessage = nil
     }
 
-    func exportBackupData() throws -> Data {
+    func exportBackupData(folders: [TranscriptFolder] = []) throws -> Data {
         let s = settings
-        let payload = WhiteDictateBackupPayload(
-            version: 1,
+        var payload = WhiteDictateBackupPayload(
+            version: 2,
             exportedAt: Date(),
             customWords: s.customWords,
             voiceSnippets: s.voiceSnippets,
@@ -1181,15 +1267,55 @@ final class SettingsStore: ObservableObject {
             modelKeepAlivePolicy: s.modelKeepAlivePolicy,
             removeFillerWords: s.removeFillerWords,
             autoPauseMediaWhileDictating: s.autoPauseMediaWhileDictating,
-            playRecordingSounds: s.playRecordingSounds
+            playRecordingSounds: s.playRecordingSounds,
+            meetingIncludeTimestamps: s.meetingIncludeTimestamps,
+            meetingEnableDiarization: s.meetingEnableDiarization,
+            meetingAutoDetectCalls: s.meetingAutoDetectCalls,
+            meetingAutoStartWithoutPrompt: s.meetingAutoStartWithoutPrompt,
+            watchFolderEnabled: s.watchFolderEnabled,
+            watchFolderPath: s.watchFolderPath,
+            fileIncludeTimestamps: s.fileIncludeTimestamps
         )
+        payload.hotkeyKeyCode = s.hotkeyKeyCode
+        payload.hotkeyModifiers = s.hotkeyModifiers
+        payload.aiHotkeyKeyCode = s.aiHotkeyKeyCode
+        payload.aiHotkeyModifiers = s.aiHotkeyModifiers
+        payload.holdThresholdMs = s.holdThresholdMs
+        payload.notetakerHotkeyKeyCode = s.notetakerHotkeyKeyCode
+        payload.notetakerHotkeyModifiers = s.notetakerHotkeyModifiers
+        payload.notetakerActivationMode = s.notetakerActivationMode
+        payload.notetakerHoldThresholdMs = s.notetakerHoldThresholdMs
+        payload.pasteLastHotkeyKeyCode = s.pasteLastHotkeyKeyCode
+        payload.pasteLastHotkeyModifiers = s.pasteLastHotkeyModifiers
+        payload.transformCleanHotkeyKeyCode = s.transformCleanHotkeyKeyCode
+        payload.transformCleanHotkeyModifiers = s.transformCleanHotkeyModifiers
+        payload.transformPromptHotkeyKeyCode = s.transformPromptHotkeyKeyCode
+        payload.transformPromptHotkeyModifiers = s.transformPromptHotkeyModifiers
+        payload.transformCustomHotkeyKeyCode = s.transformCustomHotkeyKeyCode
+        payload.transformCustomHotkeyModifiers = s.transformCustomHotkeyModifiers
+        payload.aiProvider = s.aiProvider
+        payload.aiModelByProvider = s.aiModelByProvider
+        payload.aiLocalBaseURL = s.aiLocalBaseURL
+        payload.aiIncludeCustomWordsInPrompt = s.aiIncludeCustomWordsInPrompt
+        payload.appAwareAIFormatting = s.appAwareAIFormatting
+        payload.appleIntelligenceCleanup = s.appleIntelligenceCleanup
+        payload.aiUseParagraphContext = s.aiUseParagraphContext
+        payload.autoSuggestCustomWordsOnEdit = s.autoSuggestCustomWordsOnEdit
+        payload.autoFailoverAIWithoutAsking = s.autoFailoverAIWithoutAsking
+        payload.notetakerFolderPath = s.notetakerFolderPath
+        payload.notetakerUseAIFormatting = s.notetakerUseAIFormatting
+        payload.saveRecordings = s.saveRecordings
+        payload.autoUpdateEnabled = s.autoUpdateEnabled
+        payload.meetingAutoDetectBlacklist = s.meetingAutoDetectBlacklist
+        payload.meetingHideFromScreenShare = s.meetingHideFromScreenShare
+        payload.folders = folders
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(payload)
     }
 
-    func importBackupData(_ data: Data) throws {
+    func importBackupData(_ data: Data, onRestoreFolders: (([TranscriptFolder]) -> Void)? = nil) throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let backup = try decoder.decode(WhiteDictateBackupPayload.self, from: data)
@@ -1213,7 +1339,51 @@ final class SettingsStore: ObservableObject {
         s.removeFillerWords = backup.removeFillerWords
         s.autoPauseMediaWhileDictating = backup.autoPauseMediaWhileDictating
         s.playRecordingSounds = backup.playRecordingSounds
+        s.meetingIncludeTimestamps = backup.meetingIncludeTimestamps
+        s.meetingEnableDiarization = backup.meetingEnableDiarization
+        s.meetingAutoDetectCalls = backup.meetingAutoDetectCalls
+        s.meetingAutoStartWithoutPrompt = backup.meetingAutoStartWithoutPrompt
+        s.watchFolderEnabled = backup.watchFolderEnabled
+        s.watchFolderPath = backup.watchFolderPath
+        s.fileIncludeTimestamps = backup.fileIncludeTimestamps
+
+        if let v = backup.hotkeyKeyCode { s.hotkeyKeyCode = v }
+        if let v = backup.hotkeyModifiers { s.hotkeyModifiers = v }
+        if let v = backup.aiHotkeyKeyCode { s.aiHotkeyKeyCode = v }
+        if let v = backup.aiHotkeyModifiers { s.aiHotkeyModifiers = v }
+        if let v = backup.holdThresholdMs { s.holdThresholdMs = v }
+        if let v = backup.notetakerHotkeyKeyCode { s.notetakerHotkeyKeyCode = v }
+        if let v = backup.notetakerHotkeyModifiers { s.notetakerHotkeyModifiers = v }
+        if let v = backup.notetakerActivationMode { s.notetakerActivationMode = v }
+        if let v = backup.notetakerHoldThresholdMs { s.notetakerHoldThresholdMs = v }
+        if let v = backup.pasteLastHotkeyKeyCode { s.pasteLastHotkeyKeyCode = v }
+        if let v = backup.pasteLastHotkeyModifiers { s.pasteLastHotkeyModifiers = v }
+        if let v = backup.transformCleanHotkeyKeyCode { s.transformCleanHotkeyKeyCode = v }
+        if let v = backup.transformCleanHotkeyModifiers { s.transformCleanHotkeyModifiers = v }
+        if let v = backup.transformPromptHotkeyKeyCode { s.transformPromptHotkeyKeyCode = v }
+        if let v = backup.transformPromptHotkeyModifiers { s.transformPromptHotkeyModifiers = v }
+        if let v = backup.transformCustomHotkeyKeyCode { s.transformCustomHotkeyKeyCode = v }
+        if let v = backup.transformCustomHotkeyModifiers { s.transformCustomHotkeyModifiers = v }
+        if let v = backup.aiProvider { s.aiProvider = v }
+        if let v = backup.aiModelByProvider { s.aiModelByProvider = v }
+        if let v = backup.aiLocalBaseURL { s.aiLocalBaseURL = v }
+        if let v = backup.aiIncludeCustomWordsInPrompt { s.aiIncludeCustomWordsInPrompt = v }
+        if let v = backup.appAwareAIFormatting { s.appAwareAIFormatting = v }
+        if let v = backup.appleIntelligenceCleanup { s.appleIntelligenceCleanup = v }
+        if let v = backup.aiUseParagraphContext { s.aiUseParagraphContext = v }
+        if let v = backup.autoSuggestCustomWordsOnEdit { s.autoSuggestCustomWordsOnEdit = v }
+        if let v = backup.autoFailoverAIWithoutAsking { s.autoFailoverAIWithoutAsking = v }
+        if let v = backup.notetakerFolderPath { s.notetakerFolderPath = v }
+        if let v = backup.notetakerUseAIFormatting { s.notetakerUseAIFormatting = v }
+        if let v = backup.saveRecordings { s.saveRecordings = v }
+        if let v = backup.autoUpdateEnabled { s.autoUpdateEnabled = v }
+        if let v = backup.meetingAutoDetectBlacklist { s.meetingAutoDetectBlacklist = v }
+        if let v = backup.meetingHideFromScreenShare { s.meetingHideFromScreenShare = v }
         settings = s
+
+        if let importedFolders = backup.folders, !importedFolders.isEmpty {
+            onRestoreFolders?(importedFolders)
+        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

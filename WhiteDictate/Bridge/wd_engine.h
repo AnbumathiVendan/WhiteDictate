@@ -95,6 +95,77 @@ void wd_string_free(char * s);
 /// Frees the session (and unloads model unless borrowed from cache).
 void wd_engine_destroy(wd_engine_t * engine);
 
+/* ----------------------------------------------------------------------- */
+/* Offline Segment Timestamps & Speaker Diarization (Sortformer)           */
+/* ----------------------------------------------------------------------- */
+
+typedef struct wd_transcript_segment {
+    int64_t t0_ms;
+    int64_t t1_ms;
+    int32_t speaker_id;
+    char *  text;
+} wd_transcript_segment_t;
+
+/// Runs offline transcription requesting segment/word timestamps when the loaded model supports them.
+/// Populates `*out_segments` (length `*out_n_segments`); caller must free with `wd_segments_free`.
+int wd_offline_run_segments(wd_engine_t *              engine,
+                            const float *              samples,
+                            int                        n_samples,
+                            const char * const *       vocabulary,
+                            int32_t                    n_vocabulary,
+                            const char *               language,
+                            bool                       translate_to_english,
+                            wd_transcript_segment_t ** out_segments,
+                            int *                      out_n_segments,
+                            char *                     err_buf,
+                            int                        err_buf_len);
+
+void wd_segments_free(wd_transcript_segment_t * segs, int n_segs);
+
+typedef struct wd_diarizer wd_diarizer_t;
+
+typedef struct wd_speaker_turn {
+    int64_t t0_ms;
+    int64_t t1_ms;
+    int32_t speaker_id;
+} wd_speaker_turn_t;
+
+/// Opens a speaker diarization model (e.g. Sortformer v2.1 GGUF).
+wd_diarizer_t * wd_diarizer_create(const char * model_path,
+                                   char *       err_buf,
+                                   int          err_buf_len);
+
+/// Runs offline speaker diarization on 16 kHz mono float32 PCM samples.
+/// Caller must free `*out_turns` with `wd_speaker_turns_free`.
+int wd_diarizer_run(wd_diarizer_t *      diarizer,
+                    const float *        samples,
+                    int                  n_samples,
+                    wd_speaker_turn_t ** out_turns,
+                    int *                out_n_turns,
+                    char *               err_buf,
+                    int                  err_buf_len);
+
+/// Begins a low-latency live diarization stream when the model supports streaming.
+int wd_diarizer_stream_begin(wd_diarizer_t * diarizer,
+                             char *          err_buf,
+                             int             err_buf_len);
+
+/// Feeds 16 kHz mono float32 PCM samples into a live diarization stream and returns current turns.
+int wd_diarizer_stream_feed(wd_diarizer_t *      diarizer,
+                            const float *        samples,
+                            int                  n_samples,
+                            wd_speaker_turn_t ** out_turns,
+                            int *                out_n_turns);
+
+/// Flushes a live diarization stream and returns final turns.
+int wd_diarizer_stream_flush(wd_diarizer_t *      diarizer,
+                             wd_speaker_turn_t ** out_turns,
+                             int *                out_n_turns);
+
+void wd_diarizer_request_abort(wd_diarizer_t * diarizer);
+void wd_speaker_turns_free(wd_speaker_turn_t * turns);
+void wd_diarizer_destroy(wd_diarizer_t * diarizer);
+
 #ifdef __cplusplus
 }
 #endif

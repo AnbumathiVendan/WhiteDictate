@@ -14,7 +14,9 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
     private let hotkeyManager: HotkeyManager
     private let modelManager: ModelManager
     private let coordinator: DictationCoordinator
+    private let meetingCoordinator: MeetingCoordinator
     private let updateManager: UpdateManager
+    private let onRecordMeeting: () -> Void
     private let onOpenSettings: (Int) -> Void
     private let onQuit: () -> Void
 
@@ -24,7 +26,9 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         hotkeyManager: HotkeyManager,
         modelManager: ModelManager,
         coordinator: DictationCoordinator,
+        meetingCoordinator: MeetingCoordinator,
         updateManager: UpdateManager,
+        onRecordMeeting: @escaping () -> Void,
         onOpenSettings: @escaping (Int) -> Void,
         onQuit: @escaping () -> Void
     ) {
@@ -33,7 +37,9 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         self.hotkeyManager = hotkeyManager
         self.modelManager = modelManager
         self.coordinator = coordinator
+        self.meetingCoordinator = meetingCoordinator
         self.updateManager = updateManager
+        self.onRecordMeeting = onRecordMeeting
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         super.init()
@@ -64,6 +70,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
             hotkeyManager: hotkeyManager,
             modelManager: modelManager,
             coordinator: coordinator,
+            meetingCoordinator: meetingCoordinator,
             updateManager: updateManager,
             onDictate: { [weak self] in
                 self?.close()
@@ -76,6 +83,10 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
             onNotetaker: { [weak self] in
                 self?.close()
                 self?.coordinator.toggleOrStartNotetaker()
+            },
+            onRecordMeeting: { [weak self] in
+                self?.close()
+                self?.onRecordMeeting()
             },
             onOpenSettings: { [weak self] tab in
                 self?.close()

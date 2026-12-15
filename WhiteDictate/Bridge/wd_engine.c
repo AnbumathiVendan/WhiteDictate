@@ -1,6 +1,8 @@
 #include "wd_engine.h"
 #include "transcribe.h"
+#include "transcribe/diarize.h"
 #include "transcribe/parakeet.h"
+#include "transcribe/sortformer.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -466,4 +468,316 @@ void wd_engine_destroy(wd_engine_t * engine) {
         }
         pthread_mutex_unlock(&g_cache_mutex);
     }
+}
+
+/* ----------------------------------------------------------------------- */
+/* Offline Segment Timestamps & Speaker Diarization (Sortformer)           */
+/* ----------------------------------------------------------------------- */
+
+int wd_offline_run_segments(wd_engine_t *              engine,
+                            const float *              samples,
+                            int                        n_samples,
+                            const char * const *       vocabulary,
+                            int32_t                    n_vocabulary,
+                            const char *               language,
+                            bool                       translate_to_english,
+                            wd_transcript_segment_t ** out_segments,
+                            int *                      out_n_segments,
+                            char *                     err_buf,
+                            int                        err_buf_len) {
+    if (out_segments) *out_segments = NULL;
+    if (out_n_segments) *out_n_segments = 0;
+
+    if (!engine || !engine->session || !samples || n_samples <= 0) {
+        if (err_buf && err_buf_len > 0) {
+            snprintf(err_buf, (size_t) err_buf_len, "Invalid offline transcription arguments");
+        }
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+
+    const struct transcribe_model * model = transcribe_get_model(engine->session);
+    struct transcribe_capabilities caps;
+    transcribe_capabilities_init(&caps);
+    bool got_caps = (model != NULL && transcribe_model_get_capabilities(model, &caps) == TRANSCRIBE_OK);
+
+    struct transcribe_run_params run_params;
+    transcribe_run_params_init(&run_params);
+    if (translate_to_english && got_caps && caps.supports_translate) {
+        run_params.task            = TRANSCRIBE_TASK_TRANSLATE;
+        run_params.target_language = "en";
+    } else {
+        run_params.task = TRANSCRIBE_TASK_TRANSCRIBE;
+    }
+    if (got_caps && caps.max_timestamp_kind != TRANSCRIBE_TIMESTAMPS_NONE) {
+        run_params.timestamps = TRANSCRIBE_TIMESTAMPS_AUTO;
+    } else {
+        run_params.timestamps = TRANSCRIBE_TIMESTAMPS_NONE;
+    }
+    run_params.language = got_caps ? wd_resolve_language(&caps, language) : "en";
+    if (vocabulary != NULL && n_vocabulary > 0) {
+        run_params.vocabulary   = vocabulary;
+        run_params.n_vocabulary = n_vocabulary;
+    }
+
+    transcribe_status st = transcribe_run(engine->session, samples, n_samples, &run_params);
+    if (st != TRANSCRIBE_OK) {
+        if (err_buf && err_buf_len > 0) {
+            snprintf(err_buf, (size_t) err_buf_len, "Transcription failed: %s", transcribe_status_string(st));
+        }
+        return (int) st;
+    }
+
+    if (!out_segments || !out_n_segments) {
+        return 0;
+    }
+
+    int n_segs = transcribe_n_segments(engine->session);
+    if (n_segs > 0) {
+        wd_transcript_segment_t * segs = (wd_transcript_segment_t *) calloc((size_t) n_segs, sizeof(wd_transcript_segment_t));
+        if (!segs) {
+            return TRANSCRIBE_ERR_OOM;
+        }
+        int valid = 0;
+        for (int i = 0; i < n_segs; i++) {
+            struct transcribe_segment s;
+            transcribe_segment_init(&s);
+            if (transcribe_get_segment(engine->session, i, &s) == TRANSCRIBE_OK && s.text != NULL) {
+                segs[valid].t0_ms      = s.t0_ms;
+                segs[valid].t1_ms      = s.t1_ms;
+                segs[valid].speaker_id = s.speaker_id;
+                segs[valid].text       = wd_strdup_safe(s.text);
+                valid++;
+            }
+        }
+        if (valid > 0) {
+            *out_segments   = segs;
+            *out_n_segments = valid;
+            return 0;
+        }
+        free(segs);
+    }
+
+    const char * full = transcribe_full_text(engine->session);
+    if (full && *full) {
+        wd_transcript_segment_t * one = (wd_transcript_segment_t *) calloc(1, sizeof(wd_transcript_segment_t));
+        if (!one) {
+            return TRANSCRIBE_ERR_OOM;
+        }
+        one[0].t0_ms      = 0;
+        one[0].t1_ms      = (int64_t) n_samples * 1000 / 16000;
+        one[0].speaker_id = 0;
+        one[0].text       = wd_strdup_safe(full);
+        *out_segments     = one;
+        *out_n_segments   = 1;
+    }
+    return 0;
+}
+
+void wd_segments_free(wd_transcript_segment_t * segs, int n_segs) {
+    if (!segs) return;
+    for (int i = 0; i < n_segs; i++) {
+        free(segs[i].text);
+    }
+    free(segs);
+}
+
+struct wd_diarizer {
+    struct transcribe_model *           model;
+    struct transcribe_diarize_session * session;
+    atomic_bool                         abort_requested;
+    bool                                supports_streaming;
+};
+
+static bool wd_diarize_abort_cb(void * user_data) {
+    wd_diarizer_t * d = (wd_diarizer_t *) user_data;
+    if (!d) return false;
+    return atomic_load_explicit(&d->abort_requested, memory_order_relaxed);
+}
+
+static void wd_copy_diarize_turns(struct transcribe_diarize_session * session,
+                                  wd_speaker_turn_t **                out_turns,
+                                  int *                               out_n_turns) {
+    if (!out_turns || !out_n_turns) return;
+    *out_turns = NULL;
+    *out_n_turns = 0;
+
+    int count = transcribe_diarize_n_segments(session);
+    if (count <= 0) return;
+
+    wd_speaker_turn_t * turns = (wd_speaker_turn_t *) calloc((size_t) count, sizeof(wd_speaker_turn_t));
+    if (!turns) return;
+
+    int valid = 0;
+    for (int i = 0; i < count; i++) {
+        struct transcribe_speaker_segment s;
+        transcribe_speaker_segment_init(&s);
+        if (transcribe_diarize_get_segment(session, i, &s) == TRANSCRIBE_OK && s.speaker_id != 0) {
+            turns[valid].t0_ms      = s.t0_ms;
+            turns[valid].t1_ms      = s.t1_ms;
+            turns[valid].speaker_id = s.speaker_id;
+            valid++;
+        }
+    }
+    if (valid > 0) {
+        *out_turns   = turns;
+        *out_n_turns = valid;
+    } else {
+        free(turns);
+    }
+}
+
+wd_diarizer_t * wd_diarizer_create(const char * model_path, char * err_buf, int err_buf_len) {
+    if (!model_path || !*model_path) {
+        if (err_buf && err_buf_len > 0) {
+            snprintf(err_buf, (size_t) err_buf_len, "Diarizer model path is empty");
+        }
+        return NULL;
+    }
+
+    wd_diarizer_t * d = (wd_diarizer_t *) calloc(1, sizeof(wd_diarizer_t));
+    if (!d) return NULL;
+    atomic_init(&d->abort_requested, false);
+
+    struct transcribe_model_load_params load_params;
+    transcribe_model_load_params_init(&load_params);
+    load_params.backend = TRANSCRIBE_BACKEND_AUTO;
+    load_params.no_mmap = false;
+
+    transcribe_status st = transcribe_model_load_file(model_path, &load_params, &d->model);
+    if (st != TRANSCRIBE_OK || !d->model) {
+        if (err_buf && err_buf_len > 0) {
+            snprintf(err_buf, (size_t) err_buf_len, "Failed to load diarizer: %s", transcribe_status_string(st));
+        }
+        free(d);
+        return NULL;
+    }
+
+    struct transcribe_diarize_info info;
+    transcribe_diarize_info_init(&info);
+    if (transcribe_diarize_get_info(d->model, &info) == TRANSCRIBE_OK) {
+        d->supports_streaming = info.supports_streaming;
+    }
+
+    struct transcribe_diarize_session_params sp;
+    transcribe_diarize_session_params_init(&sp);
+    sp.n_threads = 0;
+
+    st = transcribe_diarize_session_init(d->model, &sp, &d->session);
+    if (st != TRANSCRIBE_OK || !d->session) {
+        if (err_buf && err_buf_len > 0) {
+            snprintf(err_buf, (size_t) err_buf_len, "Failed to init diarizer session: %s", transcribe_status_string(st));
+        }
+        transcribe_model_free(d->model);
+        free(d);
+        return NULL;
+    }
+
+    transcribe_diarize_set_abort_callback(d->session, wd_diarize_abort_cb, d);
+    return d;
+}
+
+int wd_diarizer_run(wd_diarizer_t *      diarizer,
+                    const float *        samples,
+                    int                  n_samples,
+                    wd_speaker_turn_t ** out_turns,
+                    int *                out_n_turns,
+                    char *               err_buf,
+                    int                  err_buf_len) {
+    if (out_turns) *out_turns = NULL;
+    if (out_n_turns) *out_n_turns = 0;
+    if (!diarizer || !diarizer->session || !samples || n_samples <= 0) {
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+
+    struct transcribe_diarize_params dp;
+    transcribe_diarize_params_init(&dp);
+    struct transcribe_sortformer_diarize_ext ext;
+    transcribe_sortformer_diarize_ext_init(&ext);
+    if (transcribe_model_accepts_ext_kind(diarizer->model,
+                                          TRANSCRIBE_EXT_SLOT_DIARIZE_RUN,
+                                          TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE)) {
+        ext.preset = TRANSCRIBE_SORTFORMER_PRESET_VERY_HIGH_LATENCY;
+        dp.family  = &ext.ext;
+    }
+
+    transcribe_status st = transcribe_diarize_run(diarizer->session, samples, n_samples, &dp);
+    if (st != TRANSCRIBE_OK) {
+        if (err_buf && err_buf_len > 0) {
+            snprintf(err_buf, (size_t) err_buf_len, "Diarization failed: %s", transcribe_status_string(st));
+        }
+        return (int) st;
+    }
+
+    wd_copy_diarize_turns(diarizer->session, out_turns, out_n_turns);
+    return 0;
+}
+
+int wd_diarizer_stream_begin(wd_diarizer_t * diarizer, char * err_buf, int err_buf_len) {
+    if (!diarizer || !diarizer->session) return TRANSCRIBE_ERR_INVALID_ARG;
+    if (!diarizer->supports_streaming) return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
+
+    struct transcribe_diarize_params dp;
+    transcribe_diarize_params_init(&dp);
+    struct transcribe_sortformer_diarize_ext ext;
+    transcribe_sortformer_diarize_ext_init(&ext);
+    if (transcribe_model_accepts_ext_kind(diarizer->model,
+                                          TRANSCRIBE_EXT_SLOT_DIARIZE_RUN,
+                                          TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE)) {
+        ext.preset = TRANSCRIBE_SORTFORMER_PRESET_LOW_LATENCY;
+        dp.family  = &ext.ext;
+    }
+
+    transcribe_status st = transcribe_diarize_stream_begin(diarizer->session, &dp);
+    if (st != TRANSCRIBE_OK && err_buf && err_buf_len > 0) {
+        snprintf(err_buf, (size_t) err_buf_len, "Failed to start diarizer stream: %s", transcribe_status_string(st));
+    }
+    return (int) st;
+}
+
+int wd_diarizer_stream_feed(wd_diarizer_t *      diarizer,
+                            const float *        samples,
+                            int                  n_samples,
+                            wd_speaker_turn_t ** out_turns,
+                            int *                out_n_turns) {
+    if (!diarizer || !diarizer->session || !samples || n_samples <= 0) {
+        return TRANSCRIBE_ERR_INVALID_ARG;
+    }
+    transcribe_status st = transcribe_diarize_stream_feed(diarizer->session, samples, n_samples);
+    if (st == TRANSCRIBE_OK) {
+        wd_copy_diarize_turns(diarizer->session, out_turns, out_n_turns);
+    }
+    return (int) st;
+}
+
+int wd_diarizer_stream_flush(wd_diarizer_t *      diarizer,
+                             wd_speaker_turn_t ** out_turns,
+                             int *                out_n_turns) {
+    if (!diarizer || !diarizer->session) return TRANSCRIBE_ERR_INVALID_ARG;
+    transcribe_status st = transcribe_diarize_stream_flush(diarizer->session);
+    if (st == TRANSCRIBE_OK) {
+        wd_copy_diarize_turns(diarizer->session, out_turns, out_n_turns);
+    }
+    return (int) st;
+}
+
+void wd_diarizer_request_abort(wd_diarizer_t * diarizer) {
+    if (!diarizer) return;
+    atomic_store_explicit(&diarizer->abort_requested, true, memory_order_relaxed);
+}
+
+void wd_speaker_turns_free(wd_speaker_turn_t * turns) {
+    free(turns);
+}
+
+void wd_diarizer_destroy(wd_diarizer_t * diarizer) {
+    if (!diarizer) return;
+    if (diarizer->session) {
+        transcribe_diarize_session_free(diarizer->session);
+        diarizer->session = NULL;
+    }
+    if (diarizer->model) {
+        transcribe_model_free(diarizer->model);
+        diarizer->model = NULL;
+    }
+    free(diarizer);
 }

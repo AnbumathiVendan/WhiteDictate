@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 final class WelcomeLocalState: ObservableObject {
     @Published var step: Int = 0
     @Published var hasMicPermission: Bool = AudioRecorder.hasPermission()
+    @Published var hasScreenAudioPermission: Bool = SystemAudioRecorder.hasScreenAudioPermission()
     @Published var glowPhase: Bool = false
     @Published var aiKeyInput: String = ""
     @Published var aiValidation: APIKeyValidationState = .idle
@@ -19,6 +20,8 @@ final class WelcomeLocalState: ObservableObject {
 
 struct LivingWaveformLogo: View {
     @Environment(\.appearsActive) private var appearsActive
+    var primaryColor: Color = Color(red: 0.22, green: 0.56, blue: 1.0)
+    var secondaryColor: Color = Color(red: 0.66, green: 0.34, blue: 0.95)
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !appearsActive)) { context in
@@ -26,42 +29,36 @@ struct LivingWaveformLogo: View {
             let baseHeights: [CGFloat] = [7, 13, 19, 23, 19, 13, 7]
 
             ZStack {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color(white: 0.11), Color(white: 0.03)],
+                            colors: [
+                                primaryColor.opacity(0.95),
+                                secondaryColor.opacity(0.92),
+                            ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
-                    .frame(width: 48, height: 48)
+                    .frame(width: 50, height: 50)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .strokeBorder(
                                 LinearGradient(
-                                    colors: [Color.white.opacity(0.45), Color.white.opacity(0.15)],
+                                    colors: [Color.white.opacity(0.55), Color.white.opacity(0.18)],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
                                 lineWidth: 1.2
                             )
                     )
-                    .shadow(color: Color.white.opacity(0.18), radius: 10, x: 0, y: 4)
+                    .shadow(color: primaryColor.opacity(0.35), radius: 14, x: 0, y: 6)
 
                 HStack(spacing: 2.5) {
                     ForEach(0..<7, id: \.self) { idx in
                         let wave = 0.72 + 0.28 * sin(t * 3.2 + Double(idx) * 0.75)
                         Capsule(style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white,
-                                        Color(white: 0.82),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
+                            .fill(Color.white.opacity(0.96))
                             .frame(width: 2.8, height: max(4, baseHeights[idx] * wave))
                     }
                 }
@@ -82,7 +79,7 @@ struct WelcomeExperienceView: View {
 
     let onFinish: () -> Void
 
-    private let lastStepIndex = 5
+    private let lastStepIndex = 6
 
     private var isDark: Bool {
         ThemePalette.resolveIsDark(theme: settingsStore.settings.theme, systemColorScheme: systemColorScheme)
@@ -93,23 +90,43 @@ struct WelcomeExperienceView: View {
     }
 
     private var secondaryText: Color {
-        isDark ? Color.white.opacity(0.60) : Color(white: 0.34)
-    }
-
-    private var monoAccentFill: Color {
-        isDark ? Color.white : Color(white: 0.10)
-    }
-
-    private var monoAccentForeground: Color {
-        isDark ? Color.black : Color.white
+        isDark ? Color.white.opacity(0.62) : Color(white: 0.34)
     }
 
     private var cardFill: Color {
-        isDark ? Color.white.opacity(0.055) : Color.white.opacity(0.66)
+        isDark ? Color.white.opacity(0.055) : Color.white.opacity(0.72)
     }
 
     private var cardBorder: Color {
-        isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
+        isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)
+    }
+
+    private var stepAccent: Color {
+        switch localState.step {
+        case 0: return Color(red: 0.08, green: 0.72, blue: 0.65) // Teal — Privacy
+        case 1: return Color(red: 0.39, green: 0.40, blue: 0.95) // Indigo — Models
+        case 2: return Color(red: 0.22, green: 0.56, blue: 1.00) // Electric Blue — Dictation
+        case 3: return Color(red: 0.66, green: 0.34, blue: 0.96) // Violet — AI
+        case 4: return Color(red: 0.09, green: 0.72, blue: 0.48) // Emerald — Meetings & Audio
+        case 5: return Color(red: 0.96, green: 0.58, blue: 0.14) // Amber — Notetaker & Organization
+        default: return Color(red: 0.16, green: 0.76, blue: 0.44) // Green — Ready
+        }
+    }
+
+    private var stepSecondaryAccent: Color {
+        switch localState.step {
+        case 0: return Color(red: 0.18, green: 0.56, blue: 0.96)
+        case 1: return Color(red: 0.64, green: 0.36, blue: 0.96)
+        case 2: return Color(red: 0.08, green: 0.80, blue: 0.88)
+        case 3: return Color(red: 0.92, green: 0.36, blue: 0.64)
+        case 4: return Color(red: 0.10, green: 0.78, blue: 0.82)
+        case 5: return Color(red: 0.94, green: 0.36, blue: 0.32)
+        default: return Color(red: 0.14, green: 0.72, blue: 0.88)
+        }
+    }
+
+    private var accentForeground: Color {
+        Color.white
     }
 
     private var isStep0Complete: Bool {
@@ -124,7 +141,7 @@ struct WelcomeExperienceView: View {
         hotkeyManager.captureTarget != .dictation
     }
 
-    private var isStep5Complete: Bool {
+    private var isStep6Complete: Bool {
         localState.hasMicPermission && hotkeyManager.isAccessibilityTrusted
     }
 
@@ -134,8 +151,9 @@ struct WelcomeExperienceView: View {
         case 1: return isStep1Complete
         case 2: return isStep2Complete
         case 3: return hotkeyManager.captureTarget != .aiDictation
-        case 4: return hotkeyManager.captureTarget != .notetaker
-        default: return isStep5Complete
+        case 4: return true
+        case 5: return hotkeyManager.captureTarget != .notetaker
+        default: return isStep6Complete
         }
     }
 
@@ -157,52 +175,53 @@ struct WelcomeExperienceView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let hPad = max(28, min(68, geo.size.width * 0.06))
+            let hPad = max(28, min(64, geo.size.width * 0.055))
             let spacious = geo.size.height >= 640
-            let topHeroHeight = max(200, (geo.size.height - 28) * (2.6 / 7.0))
+            let topHeroHeight = max(190, (geo.size.height - 28) * (2.45 / 7.0))
 
             ZStack {
-                // Clean white/black/neutral frosted monochrome backdrop (zero blue tint)
+                // Rich colorful ambient frosted backdrop shifting per step
                 ZStack {
                     RoundedRectangle(cornerRadius: 0)
                         .fill(
                             LinearGradient(
                                 colors: isDark
-                                    ? [Color(white: 0.05).opacity(0.72), Color(white: 0.02).opacity(0.84)]
-                                    : [Color.white.opacity(0.86), Color(white: 0.94).opacity(0.76)],
+                                    ? [Color(white: 0.05).opacity(0.80), Color(white: 0.025).opacity(0.90)]
+                                    : [Color.white.opacity(0.90), Color(red: 0.95, green: 0.97, blue: 1.0).opacity(0.84)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
 
                     Circle()
-                        .fill(isDark ? Color.white.opacity(0.06) : Color.white.opacity(0.90))
+                        .fill(stepAccent.opacity(isDark ? 0.22 : 0.16))
                         .frame(width: max(320, geo.size.width * 0.44), height: max(320, geo.size.width * 0.44))
-                        .blur(radius: 90)
+                        .blur(radius: 95)
                         .offset(
-                            x: localState.glowPhase ? -geo.size.width * 0.22 : -geo.size.width * 0.14,
-                            y: localState.glowPhase ? -geo.size.height * 0.20 : -geo.size.height * 0.12
+                            x: localState.glowPhase ? -geo.size.width * 0.24 : -geo.size.width * 0.14,
+                            y: localState.glowPhase ? -geo.size.height * 0.22 : -geo.size.height * 0.12
                         )
 
                     Circle()
-                        .fill(isDark ? Color(white: 0.35).opacity(0.10) : Color.black.opacity(0.04))
+                        .fill(stepSecondaryAccent.opacity(isDark ? 0.18 : 0.13))
                         .frame(width: max(340, geo.size.width * 0.46), height: max(340, geo.size.width * 0.46))
-                        .blur(radius: 100)
+                        .blur(radius: 105)
                         .offset(
-                            x: localState.glowPhase ? geo.size.width * 0.22 : geo.size.width * 0.14,
-                            y: localState.glowPhase ? geo.size.height * 0.20 : geo.size.height * 0.12
+                            x: localState.glowPhase ? geo.size.width * 0.24 : geo.size.width * 0.14,
+                            y: localState.glowPhase ? geo.size.height * 0.22 : geo.size.height * 0.12
                         )
                 }
+                .animation(.easeInOut(duration: 0.45), value: localState.step)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 28)
+                    Color.clear.frame(height: 26)
 
                     VStack(spacing: 0) {
-                        Spacer(minLength: 6)
+                        Spacer(minLength: 4)
                         headerSection(spacious: spacious, windowHeight: geo.size.height)
-                        Spacer(minLength: 12)
+                        Spacer(minLength: 10)
                         stepIndicator(spacious: spacious)
                         Spacer(minLength: 8)
                     }
@@ -222,16 +241,19 @@ struct WelcomeExperienceView: View {
                                 step1ModelView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             case 2:
-                                step2ShortcutView(spacious: spacious)
+                                step2DictationAndStyleView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             case 3:
-                                step3AIOptionalView(spacious: spacious, availableWidth: geo.size.width - (hPad * 2))
+                                step3AIOptionalView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             case 4:
-                                step4NotetakerOptionalView(spacious: spacious, availableWidth: geo.size.width - (hPad * 2))
+                                step4MeetingsOptionalView(spacious: spacious)
+                                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                            case 5:
+                                step5NotetakerOptionalView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             default:
-                                step5PermissionsView(spacious: spacious)
+                                step6PermissionsView(spacious: spacious)
                                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                             }
                         }
@@ -250,10 +272,11 @@ struct WelcomeExperienceView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
         }
-        .tint(monoAccentFill)
+        .tint(stepAccent)
         .onAppear {
             hotkeyManager.refreshTrustStatus()
             localState.hasMicPermission = AudioRecorder.hasPermission()
+            localState.hasScreenAudioPermission = SystemAudioRecorder.hasScreenAudioPermission()
             if appearsActive {
                 withAnimation(.easeInOut(duration: 4.5).repeatForever(autoreverses: true)) {
                     localState.glowPhase = true
@@ -279,6 +302,8 @@ struct WelcomeExperienceView: View {
             withTransaction(tx) {
                 localState.glowPhase = false
             }
+            hotkeyManager.captureTarget = nil
+            settingsStore.clearShortcutConflict()
         }
         .onReceive(Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()) { _ in
             guard appearsActive else { return }
@@ -286,13 +311,13 @@ struct WelcomeExperienceView: View {
             if mic != localState.hasMicPermission {
                 localState.hasMicPermission = mic
             }
+            let screenAudio = SystemAudioRecorder.hasScreenAudioPermission()
+            if screenAudio != localState.hasScreenAudioPermission {
+                localState.hasScreenAudioPermission = screenAudio
+            }
             hotkeyManager.refreshTrustStatus()
         }
         .onChange(of: localState.step) { _, _ in
-            hotkeyManager.captureTarget = nil
-            settingsStore.clearShortcutConflict()
-        }
-        .onDisappear {
             hotkeyManager.captureTarget = nil
             settingsStore.clearShortcutConflict()
         }
@@ -307,20 +332,20 @@ struct WelcomeExperienceView: View {
     }
 
     private func headerSection(spacious: Bool, windowHeight: CGFloat) -> some View {
-        let logoScale: CGFloat = windowHeight >= 660 ? 1.24 : (spacious ? 1.12 : 1.0)
-        let titleSize: CGFloat = windowHeight >= 660 ? 30 : (spacious ? 26 : 22)
-        let subSize: CGFloat = windowHeight >= 660 ? 14.5 : (spacious ? 13.5 : 12)
+        let logoScale: CGFloat = windowHeight >= 660 ? 1.18 : (spacious ? 1.08 : 0.96)
+        let titleSize: CGFloat = windowHeight >= 660 ? 28 : (spacious ? 25 : 21)
+        let subSize: CGFloat = windowHeight >= 660 ? 14 : (spacious ? 13 : 12)
 
-        return VStack(spacing: spacious ? 14 : 10) {
-            LivingWaveformLogo()
+        return VStack(spacing: spacious ? 12 : 8) {
+            LivingWaveformLogo(primaryColor: stepAccent, secondaryColor: stepSecondaryAccent)
                 .scaleEffect(logoScale)
                 .padding(.bottom, 2)
 
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 Text("Welcome to WhiteDictate")
                     .font(.system(size: titleSize, weight: .bold))
                     .foregroundStyle(primaryText)
-                Text("Fast, private live speech-to-text powered by a local model.")
+                Text(headerSubtitle)
                     .font(.system(size: subSize))
                     .foregroundStyle(secondaryText)
             }
@@ -329,21 +354,35 @@ struct WelcomeExperienceView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var headerSubtitle: String {
+        switch localState.step {
+        case 0: return "Private by design — review on-device guarantees & terms."
+        case 1: return "Choose a fast local speech engine or Apple Built-in Speech."
+        case 2: return "Customize your hotkey, floating popup shape, and accent style."
+        case 3: return "Optional AI cleanup, voice translation, and smart app profiles."
+        case 4: return "Capture Zoom, Meet, Teams, Discord, speakers, and media files."
+        case 5: return "Dictate directly into Markdown notes saved in your local vault."
+        default: return "Grant macOS permissions and test live dictation right here."
+        }
+    }
+
     private func stepIndicator(spacious: Bool) -> some View {
-        let items: [(title: String, icon: String, done: Bool)] = [
-            ("Privacy", "lock.shield", localState.step > 0 && isStep0Complete),
-            ("Model", "cpu", localState.step > 1 && isStep1Complete),
-            ("Shortcut", "command", localState.step > 2 && isStep2Complete),
-            ("AI", "sparkles", localState.step > 3),
-            ("Notetaker", "note.text", localState.step > 4),
-            ("Permissions", "checkmark.shield", isStep5Complete && localState.step == 5),
+        let items: [(title: String, icon: String, color: Color, done: Bool)] = [
+            ("Privacy", "lock.shield", Color(red: 0.08, green: 0.72, blue: 0.65), localState.step > 0 && isStep0Complete),
+            ("Models", "cpu", Color(red: 0.39, green: 0.40, blue: 0.95), localState.step > 1 && isStep1Complete),
+            ("Dictation", "command", Color(red: 0.22, green: 0.56, blue: 1.00), localState.step > 2 && isStep2Complete),
+            ("AI", "sparkles", Color(red: 0.66, green: 0.34, blue: 0.96), localState.step > 3),
+            ("Meetings", "video.fill", Color(red: 0.09, green: 0.72, blue: 0.48), localState.step > 4),
+            ("Notetaker", "note.text", Color(red: 0.96, green: 0.58, blue: 0.14), localState.step > 5),
+            ("Ready", "checkmark.shield", Color(red: 0.16, green: 0.76, blue: 0.44), isStep6Complete && localState.step == 6),
         ]
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             Spacer(minLength: 0)
             ForEach(0..<items.count, id: \.self) { idx in
                 let isCurrent = localState.step == idx
                 let canJumpBack = idx <= localState.step
+                let itemColor = items[idx].color
 
                 Button {
                     guard canJumpBack else { return }
@@ -353,37 +392,38 @@ struct WelcomeExperienceView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: items[idx].done ? "checkmark.circle.fill" : items[idx].icon)
-                            .font(.system(size: spacious ? 12 : 11, weight: .semibold))
+                            .font(.system(size: spacious ? 11.5 : 10.5, weight: .semibold))
+                            .foregroundStyle(isCurrent ? .white : (items[idx].done ? itemColor : secondaryText))
                         Text("\(idx + 1). \(items[idx].title)")
-                            .font(.system(size: spacious ? 12.5 : 11.5, weight: isCurrent ? .semibold : .medium))
+                            .font(.system(size: spacious ? 12 : 11, weight: isCurrent ? .semibold : .medium))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(
                         isCurrent
-                            ? monoAccentForeground
+                            ? Color.white
                             : (items[idx].done ? primaryText : secondaryText)
                     )
-                    .padding(.horizontal, spacious ? 11 : 9)
-                    .padding(.vertical, spacious ? 7 : 5.5)
+                    .padding(.horizontal, spacious ? 9.5 : 8)
+                    .padding(.vertical, spacious ? 6.5 : 5)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(isCurrent ? monoAccentFill : cardFill)
+                            .fill(isCurrent ? itemColor : cardFill)
                             .overlay(
                                 Capsule(style: .continuous)
-                                    .strokeBorder(isCurrent ? monoAccentFill : cardBorder, lineWidth: 1)
+                                    .strokeBorder(isCurrent ? itemColor : (items[idx].done ? itemColor.opacity(0.45) : cardBorder), lineWidth: 1)
                             )
                     )
-                    .shadow(color: isCurrent ? Color.black.opacity(isDark ? 0.35 : 0.12) : .clear, radius: 6, x: 0, y: 2)
+                    .shadow(color: isCurrent ? itemColor.opacity(0.32) : .clear, radius: 7, x: 0, y: 2)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canJumpBack)
 
                 if idx < items.count - 1 {
                     Rectangle()
-                        .fill(items[idx].done ? primaryText.opacity(0.35) : cardBorder)
-                        .frame(height: 1.2)
-                        .frame(maxWidth: 14)
+                        .fill(items[idx].done ? itemColor.opacity(0.55) : cardBorder)
+                        .frame(height: 1.5)
+                        .frame(maxWidth: 10)
                 }
             }
             Spacer(minLength: 0)
@@ -400,32 +440,36 @@ struct WelcomeExperienceView: View {
                 icon: "lock.shield.fill",
                 shape: .circle,
                 title: "On-Device by Default",
-                description: "Audio stays on your Mac with local models. History, recordings, and notes are saved locally with no analytics or accounts.",
-                example: nil
+                description: "Audio stays on your Mac with local speech models and Sortformer. History, recordings, and notes are stored locally with zero accounts or telemetry.",
+                example: nil,
+                tint: Color(red: 0.08, green: 0.72, blue: 0.65)
             ),
             FeatureCardItem(
                 id: "privacy_cloud",
                 icon: "network",
                 shape: .hexagon,
                 title: "Opt-In Cloud AI & Speech",
-                description: "Text (plus optional cursor context) is sent over HTTPS only if you enable a Cloud AI key or select Apple Built-in Speech.",
-                example: nil
+                description: "Text (plus optional cursor context) is sent over HTTPS only if you configure a Cloud AI API key or choose Apple Built-in Speech.",
+                example: nil,
+                tint: Color(red: 0.22, green: 0.56, blue: 1.00)
             ),
             FeatureCardItem(
                 id: "privacy_keys",
                 icon: "key.fill",
                 shape: .diamond,
-                title: "Keys & Password Safety",
-                description: "API keys are AES-GCM encrypted locally in secrets.json (0600). Password fields (AXSecureTextField) are always ignored.",
-                example: nil
+                title: "Encrypted Keys & Password Safety",
+                description: "API keys are AES-GCM encrypted locally in secrets.json (0600) and never included in .json backups. Password fields are always skipped.",
+                example: nil,
+                tint: Color(red: 0.66, green: 0.34, blue: 0.96)
             ),
             FeatureCardItem(
                 id: "privacy_risks",
                 icon: "exclamationmark.triangle.fill",
                 shape: .capsule,
-                title: "Risks & MIT License Terms",
-                description: "Speech/AI output can make mistakes—always verify critical text. Avoid dictating secrets into Cloud AI. Provided AS-IS.",
-                example: nil
+                title: "Accuracy & MIT License Terms",
+                description: "Always review critical dictated text. Only record meetings with participant consent where required. Software is provided AS-IS under MIT.",
+                example: nil,
+                tint: Color(red: 0.96, green: 0.58, blue: 0.14)
             ),
         ]
 
@@ -433,9 +477,9 @@ struct WelcomeExperienceView: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Privacy, Security & Terms")
-                        .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                        .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
                         .foregroundStyle(primaryText)
-                    Text("Please review how WhiteDictate protects your data and handles optional cloud features before getting started.")
+                    Text("Please review how WhiteDictate protects your audio, transcripts, and keys before setting up.")
                         .font(.system(size: 12))
                         .foregroundStyle(secondaryText)
                 }
@@ -447,7 +491,7 @@ struct WelcomeExperienceView: View {
                 .controlSize(.small)
             }
 
-            MonochromeFeatureGrid(items: items, isDark: isDark, columnsCount: 2)
+            MonochromeFeatureGrid(items: items, isDark: isDark, columnsCount: 2, accent: stepAccent)
 
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
@@ -458,15 +502,15 @@ struct WelcomeExperienceView: View {
             } label: {
                 HStack(spacing: 11) {
                     Image(systemName: accepted ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(accepted ? primaryText : secondaryText)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(accepted ? stepAccent : secondaryText)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("I understand how WhiteDictate handles audio, transcripts, and optional AI keys, and accept the Privacy Notice & MIT Terms.")
                             .font(.system(size: spacious ? 13 : 12, weight: .semibold))
                             .foregroundStyle(primaryText)
                             .multilineTextAlignment(.leading)
-                        Text("Required to continue. You can review or delete local data anytime in General → Privacy, Security & Legal.")
+                        Text("Required to continue. Review or wipe all local data anytime in General → Privacy, Security & Legal.")
                             .font(.system(size: 11))
                             .foregroundStyle(secondaryText)
                     }
@@ -475,10 +519,10 @@ struct WelcomeExperienceView: View {
                 .padding(spacious ? 14 : 11)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(accepted ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
+                        .fill(accepted ? stepAccent.opacity(isDark ? 0.14 : 0.08) : cardFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(accepted ? primaryText.opacity(0.55) : cardBorder, lineWidth: accepted ? 1.4 : 1)
+                                .strokeBorder(accepted ? stepAccent.opacity(0.65) : cardBorder, lineWidth: accepted ? 1.5 : 1)
                         )
                 )
             }
@@ -486,16 +530,21 @@ struct WelcomeExperienceView: View {
         }
     }
 
-    // MARK: - Step 1: Model
+    // MARK: - Step 1: Models & Appearance
 
     private func step1ModelView(spacious: Bool) -> some View {
         let models = DictationModelInfo.catalog
 
         return VStack(alignment: .leading, spacing: spacious ? 14 : 10) {
             HStack {
-                Text("Select a dictation model")
-                    .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
-                    .foregroundStyle(primaryText)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Select a Speech Recognition Engine")
+                        .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text("Runs locally on Apple Metal with zero cloud dependency, or use Apple Built-in Speech instantly.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                }
                 Spacer()
                 Button {
                     chooseCustomModel()
@@ -520,10 +569,10 @@ struct WelcomeExperienceView: View {
                             Text("Apple Built-in Speech (macOS)")
                                 .font(.system(size: spacious ? 14 : 13, weight: .semibold))
                                 .foregroundStyle(primaryText)
-                            pill("No Download", fill: cardFill, text: secondaryText)
+                            pill("No Download", fill: Color(red: 0.16, green: 0.76, blue: 0.44).opacity(0.16), text: Color(red: 0.16, green: 0.76, blue: 0.44))
                             pill("Multilingual", fill: cardFill, text: secondaryText)
                             if appleActive {
-                                pill("Active", fill: monoAccentFill, text: monoAccentForeground)
+                                pill("Active", fill: stepAccent, text: accentForeground)
                             }
                         }
                         Text("Uses macOS built-in speech recognizer. Zero disk space used.")
@@ -535,8 +584,8 @@ struct WelcomeExperienceView: View {
 
                     if appleActive {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(primaryText)
-                            .font(.system(size: 19))
+                            .foregroundStyle(stepAccent)
+                            .font(.system(size: 20))
                     } else {
                         Button("Use Built-in") {
                             modelManager.activateAppleSpeech()
@@ -548,10 +597,10 @@ struct WelcomeExperienceView: View {
                 .padding(spacious ? 14 : 11)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(appleActive ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
+                        .fill(appleActive ? stepAccent.opacity(isDark ? 0.14 : 0.08) : cardFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(appleActive ? primaryText.opacity(0.55) : cardBorder, lineWidth: appleActive ? 1.4 : 1)
+                                .strokeBorder(appleActive ? stepAccent.opacity(0.65) : cardBorder, lineWidth: appleActive ? 1.5 : 1)
                         )
                 )
 
@@ -562,7 +611,7 @@ struct WelcomeExperienceView: View {
 
             if modelManager.isActiveModelMultilingual {
                 HStack(spacing: 12) {
-                    MonochromeBadgeShape(shape: .circle, icon: "globe", isDark: isDark, size: 30)
+                    MonochromeBadgeShape(shape: .circle, icon: "globe", isDark: isDark, size: 32, accentColor: stepAccent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Dictation Language")
                             .font(.system(size: spacious ? 13.5 : 12.5, weight: .semibold))
@@ -588,19 +637,13 @@ struct WelcomeExperienceView: View {
                 )
             }
 
-            if !isStep1Complete {
-                Text("Install a model, choose Apple Built-in Speech, or browse a .gguf file to continue.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.orange)
-            }
-
             HStack(spacing: 12) {
-                MonochromeBadgeShape(shape: .diamond, icon: "paintbrush.fill", isDark: isDark, size: 30)
+                MonochromeBadgeShape(shape: .diamond, icon: "paintbrush.fill", isDark: isDark, size: 32, accentColor: stepSecondaryAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Appearance Theme")
                         .font(.system(size: spacious ? 13.5 : 12.5, weight: .semibold))
                         .foregroundStyle(primaryText)
-                    Text("Pick System, Light, or Dark mode—you can toggle Light/Dark anytime from the titlebar.")
+                    Text("Pick System, Light, or Dark mode—you can switch Light/Dark anytime from the top titlebar.")
                         .font(.system(size: 11))
                         .foregroundStyle(secondaryText)
                 }
@@ -619,6 +662,12 @@ struct WelcomeExperienceView: View {
                     .fill(cardFill)
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
             )
+
+            if !isStep1Complete {
+                Text("Install a model, choose Apple Built-in Speech, or browse a .gguf file to continue.")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.orange)
+            }
         }
     }
 
@@ -635,19 +684,19 @@ struct WelcomeExperienceView: View {
                         .font(.system(size: spacious ? 14 : 13, weight: .semibold))
                         .foregroundStyle(primaryText)
                     if model.isRecommended {
-                        pill("Recommended", fill: isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), text: primaryText)
+                        pill("Recommended", fill: stepAccent.opacity(0.18), text: stepAccent)
                     }
                     pill(model.languageSummary, fill: cardFill, text: secondaryText)
                     if active {
-                        pill("Active", fill: monoAccentFill, text: monoAccentForeground)
+                        pill("Active", fill: stepAccent, text: accentForeground)
                     } else if installed {
                         pill("Installed", fill: cardFill, text: secondaryText)
                     }
                 }
 
                 HStack(spacing: 18) {
-                    miniPercentBar(label: "Speed", percent: model.speedPercent)
-                    miniPercentBar(label: "Accuracy", percent: model.accuracyPercent)
+                    miniPercentBar(label: "Speed", percent: model.speedPercent, barColor: stepAccent)
+                    miniPercentBar(label: "Accuracy", percent: model.accuracyPercent, barColor: stepSecondaryAccent)
                     HStack(spacing: 5) {
                         Text("Size")
                             .font(.system(size: 11))
@@ -666,7 +715,7 @@ struct WelcomeExperienceView: View {
                 HStack(spacing: 8) {
                     ProgressView(value: dl.fractionCompleted)
                         .frame(width: 96)
-                        .tint(primaryText)
+                        .tint(stepAccent)
                     Button("Cancel") {
                         modelManager.cancelDownload(id: model.id)
                     }
@@ -679,13 +728,13 @@ struct WelcomeExperienceView: View {
                         modelManager.activateModel(model)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(monoAccentFill)
-                    .foregroundStyle(monoAccentForeground)
+                    .tint(stepAccent)
+                    .foregroundStyle(accentForeground)
                     .controlSize(spacious ? .regular : .small)
                 } else {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(primaryText)
-                        .font(.system(size: 19))
+                        .foregroundStyle(stepAccent)
+                        .font(.system(size: 20))
                 }
             } else {
                 Button {
@@ -694,31 +743,31 @@ struct WelcomeExperienceView: View {
                     Label("Install", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(monoAccentFill)
-                .foregroundStyle(monoAccentForeground)
+                .tint(stepAccent)
+                .foregroundStyle(accentForeground)
                 .controlSize(spacious ? .regular : .small)
             }
         }
         .padding(spacious ? 14 : 11)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(active ? (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.05)) : cardFill)
+                .fill(active ? stepAccent.opacity(isDark ? 0.14 : 0.08) : cardFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(active ? primaryText.opacity(0.55) : cardBorder, lineWidth: active ? 1.4 : 1)
+                        .strokeBorder(active ? stepAccent.opacity(0.65) : cardBorder, lineWidth: active ? 1.5 : 1)
                 )
         )
     }
 
-    // MARK: - Step 2: Normal Dictation Shortcut
+    // MARK: - Step 2: Dictation Hotkey, Popup Style & Accent
 
-    private func step2ShortcutView(spacious: Bool) -> some View {
-        VStack(alignment: .leading, spacing: spacious ? 16 : 12) {
+    private func step2DictationAndStyleView(spacious: Bool) -> some View {
+        VStack(alignment: .leading, spacing: spacious ? 15 : 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Configure Normal Dictation Hotkey")
-                    .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                Text("Dictation Hotkey, Popup Style & Color")
+                    .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
                     .foregroundStyle(primaryText)
-                Text("Normal Dictation converts your speech directly into text without sending it to AI, preserving your exact wording.")
+                Text("Press your global shortcut anywhere to dictate live into any text field. Customize how the floating popup looks and delivers text.")
                     .font(.system(size: 12))
                     .foregroundStyle(secondaryText)
             }
@@ -728,26 +777,23 @@ struct WelcomeExperienceView: View {
                 hotkeyManager: hotkeyManager,
                 target: .dictation,
                 title: "Normal Dictation Shortcut (No AI)",
-                subtitle: "Default is ⌥Q. You can customize an AI-enhanced shortcut on the next step.",
+                subtitle: "Default is ⌥Q. Outputs speech directly while keeping original wording.",
                 isDark: isDark,
-                monochrome: true
+                monochrome: false
             )
-            .padding(spacious ? 16 : 13)
+            .padding(spacious ? 15 : 12)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(cardFill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(cardBorder, lineWidth: 1)
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
             )
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 Text("Activation Mode")
                     .font(.system(size: spacious ? 14 : 13, weight: .semibold))
                     .foregroundStyle(primaryText)
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     ForEach(ActivationMode.allCases) { mode in
                         let selected = settingsStore.settings.activationMode == mode
                         Button {
@@ -758,26 +804,26 @@ struct WelcomeExperienceView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
                                     Text(mode.shortName)
-                                        .font(.system(size: spacious ? 13 : 12.5, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(primaryText)
                                     Spacer()
                                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 14))
-                                        .foregroundStyle(selected ? primaryText : secondaryText)
+                                        .foregroundStyle(selected ? stepAccent : secondaryText)
                                 }
                                 Text(mode.explanation)
                                     .font(.system(size: 11))
                                     .foregroundStyle(secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .padding(spacious ? 13 : 11)
+                            .padding(spacious ? 12 : 10)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(selected ? (isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.055)) : cardFill)
+                                    .fill(selected ? stepAccent.opacity(isDark ? 0.15 : 0.09) : cardFill)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(selected ? primaryText.opacity(0.60) : cardBorder, lineWidth: selected ? 1.3 : 1)
+                                            .strokeBorder(selected ? stepAccent.opacity(0.65) : cardBorder, lineWidth: selected ? 1.4 : 1)
                                     )
                             )
                         }
@@ -786,51 +832,135 @@ struct WelcomeExperienceView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Model Unload Timing")
-                            .font(.system(size: spacious ? 14 : 13, weight: .semibold))
-                            .foregroundStyle(primaryText)
-                        Text(settingsStore.settings.modelKeepAlivePolicy.explanation)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Picker("", selection: $settingsStore.settings.modelKeepAlivePolicy) {
-                        ForEach(ModelKeepAlivePolicy.allCases) { policy in
-                            Text(policy.shortName).tag(policy)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Floating Overlay Style & App Accent Color")
+                    .font(.system(size: spacious ? 14 : 13, weight: .semibold))
+                    .foregroundStyle(primaryText)
+
+                HStack(spacing: 10) {
+                    ForEach(OverlayPopupStyle.allCases) { style in
+                        let selected = settingsStore.settings.overlayPopupStyle == style
+                        let iconName: String = {
+                            switch style {
+                            case .classicCard: return "rectangle.inset.filled"
+                            case .compactPill: return "capsule.fill"
+                            case .siriSphere: return "circle.hexagongrid.fill"
+                            }
+                        }()
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                settingsStore.settings.overlayPopupStyle = style
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: iconName)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(selected ? stepAccent : secondaryText)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(style.displayName)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(primaryText)
+                                    Text(style.shortName)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(secondaryText)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? stepAccent.opacity(isDark ? 0.15 : 0.09) : cardFill)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(selected ? stepAccent.opacity(0.65) : cardBorder, lineWidth: selected ? 1.4 : 1)
+                                    )
+                            )
                         }
+                        .buttonStyle(.plain)
                     }
-                    .labelsHidden()
-                    .frame(width: 150)
                 }
+
+                HStack(spacing: 10) {
+                    Text("Accent Color")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Spacer()
+                    ForEach(AccentColorPreset.presets) { preset in
+                        let swatchColor = ThemePalette.accentColor(hex: preset.hex, isDark: isDark)
+                        let isSelected = settingsStore.settings.accentColorHex == preset.hex
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                settingsStore.settings.accentColorHex = preset.hex
+                            }
+                        } label: {
+                            Circle()
+                                .fill(swatchColor)
+                                .frame(width: 20, height: 20)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(primaryText.opacity(isSelected ? 0.95 : 0.2), lineWidth: isSelected ? 2.2 : 1)
+                                )
+                                .scaleEffect(isSelected ? 1.15 : 1.0)
+                        }
+                        .buttonStyle(.plain)
+                        .help(preset.name)
+                    }
+                }
+                .padding(.top, 2)
             }
-            .padding(spacious ? 15 : 12)
+            .padding(spacious ? 14 : 11)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(cardFill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(cardBorder, lineWidth: 1)
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            )
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("After Dictation Delivery")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text(settingsStore.settings.deliveryMode.explanation)
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer(minLength: 8)
+                Picker("", selection: Binding(
+                    get: { settingsStore.settings.deliveryMode },
+                    set: { mode in
+                        settingsStore.settings.deliveryMode = mode
+                        settingsStore.settings.autoPaste = (mode != .copyOnly)
+                    }
+                )) {
+                    ForEach(DictationDeliveryMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 210)
+            }
+            .padding(spacious ? 14 : 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(cardFill)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
             )
         }
     }
 
     // MARK: - Step 3: AI (Optional)
 
-    private func step3AIOptionalView(spacious: Bool, availableWidth: CGFloat) -> some View {
+    private func step3AIOptionalView(spacious: Bool) -> some View {
         let selected = settingsStore.settings.aiProvider
 
         return VStack(alignment: .leading, spacing: spacious ? 14 : 11) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("AI-Enhanced Dictation (Optional)")
-                        .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                    Text("AI Cleanup, Translation & Smart Profiles (Optional)")
+                        .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
                         .foregroundStyle(primaryText)
-                    Text("Use a dedicated shortcut (\(ShortcutDisplay.format(keyCode: settingsStore.settings.aiHotkeyKeyCode, modifiers: settingsStore.settings.aiHotkeyModifiers))) whenever you want AI cleanup. Normal dictation stays untouched.")
+                    Text("Trigger AI cleanup anytime with \(ShortcutDisplay.format(keyCode: settingsStore.settings.aiHotkeyKeyCode, modifiers: settingsStore.settings.aiHotkeyModifiers)) — or ask live questions inside Meetings & Transcripts.")
                         .font(.system(size: 12))
                         .foregroundStyle(secondaryText)
                 }
@@ -851,9 +981,9 @@ struct WelcomeExperienceView: View {
                 hotkeyManager: hotkeyManager,
                 target: .aiDictation,
                 title: "AI-Enhanced Dictation Hotkey",
-                subtitle: "Default is ⇧⌥Q. Transcribes speech, then formats grammar, emails, lists, and prompts via AI.",
+                subtitle: "Default is ⇧⌥Q. Normal dictation stays untouched; add backup API keys later in AI tab.",
                 isDark: isDark,
-                monochrome: true
+                monochrome: false
             )
             .padding(13)
             .background(
@@ -863,7 +993,7 @@ struct WelcomeExperienceView: View {
             )
 
             VStack(alignment: .leading, spacing: 9) {
-                Text("Select AI Provider (Optional)")
+                Text("Choose AI Provider (Optional)")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(primaryText)
 
@@ -881,13 +1011,13 @@ struct WelcomeExperienceView: View {
                                     Text(provider.displayName)
                                         .font(.system(size: 12, weight: active ? .semibold : .medium))
                                 }
-                                .foregroundStyle(active ? monoAccentForeground : primaryText)
+                                .foregroundStyle(active ? accentForeground : primaryText)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 7)
                                 .background(
                                     Capsule(style: .continuous)
-                                        .fill(active ? monoAccentFill : cardFill)
-                                        .overlay(Capsule(style: .continuous).strokeBorder(active ? monoAccentFill : cardBorder, lineWidth: 1))
+                                        .fill(active ? stepAccent : cardFill)
+                                        .overlay(Capsule(style: .continuous).strokeBorder(active ? stepAccent : cardBorder, lineWidth: 1))
                                 )
                                 .opacity(disabled ? 0.45 : 1.0)
                             }
@@ -906,7 +1036,7 @@ struct WelcomeExperienceView: View {
                             .padding(.vertical, 7)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.75))
+                                    .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.82))
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
                             )
                             .onChange(of: localState.aiKeyInput) { _, newValue in
@@ -946,7 +1076,7 @@ struct WelcomeExperienceView: View {
                                 .padding(.vertical, 6)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.75))
+                                        .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.82))
                                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
                                 )
                             Button("Ollama") {
@@ -973,7 +1103,7 @@ struct WelcomeExperienceView: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.75))
+                                .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.82))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
                         )
                     }
@@ -983,23 +1113,172 @@ struct WelcomeExperienceView: View {
             MonochromeFeatureGrid(
                 items: FeatureCardItem.aiCapabilities,
                 isDark: isDark,
-                columnsCount: 2
+                columnsCount: 2,
+                accent: stepAccent
             )
         }
     }
 
-    // MARK: - Step 4: Notetaker (Optional)
+    // MARK: - Step 4: Meetings, Speaker Diarization (Sortformer) & Audio Transcriber
 
-    private func step4NotetakerOptionalView(spacious: Bool, availableWidth: CGFloat) -> some View {
+    private func step4MeetingsOptionalView(spacious: Bool) -> some View {
+        let sortformerInfo = DiarizationModelInfo.sortformer
+        let sortformerDL = modelManager.activeDownloads[sortformerInfo.id]
+
+        return VStack(alignment: .leading, spacing: spacious ? 14 : 11) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Meetings, Audio Transcriber & Speakers (Optional)")
+                        .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    Text("Record meetings (mic + system audio) or capture lectures/YouTube audio alone, identify speakers locally, and export subtitles.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                }
+                Spacer(minLength: 10)
+                Button("Skip for now") {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        localState.step = 5
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            // Primary requirement for Meetings & Interviews: Sortformer v2.1 Speaker Diarizer
+            HStack(spacing: 12) {
+                MonochromeBadgeShape(shape: .hexagon, icon: "person.2.wave.2.fill", isDark: isDark, size: 36, accentColor: stepAccent)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(sortformerInfo.name)
+                            .font(.system(size: spacious ? 14 : 13, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                        pill("Recommended for Meetings", fill: stepAccent.opacity(0.18), text: stepAccent)
+                        pill(sortformerInfo.formattedSize, fill: cardFill, text: secondaryText)
+                    }
+                    Text("Required for automatic speaker separation (Person 1, Person 2, Person 3) in Meetings, Audio Transcriptions, and Interviews — 100% local.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
+                }
+
+                Spacer(minLength: 8)
+
+                if let dl = sortformerDL {
+                    HStack(spacing: 6) {
+                        ProgressView(value: dl.fractionCompleted)
+                            .frame(width: 82)
+                            .tint(stepAccent)
+                        Button("Cancel") {
+                            modelManager.cancelDownload(id: sortformerInfo.id)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                } else if modelManager.isDiarizerInstalled {
+                    Label("Installed", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.16, green: 0.76, blue: 0.44))
+                } else {
+                    Button {
+                        modelManager.downloadDiarizer()
+                    } label: {
+                        Label("Download", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(stepAccent)
+                    .foregroundStyle(accentForeground)
+                    .controlSize(.small)
+                }
+            }
+            .padding(spacious ? 14 : 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(modelManager.isDiarizerInstalled ? stepAccent.opacity(isDark ? 0.14 : 0.08) : cardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(modelManager.isDiarizerInstalled ? stepAccent.opacity(0.60) : cardBorder, lineWidth: modelManager.isDiarizerInstalled ? 1.4 : 1)
+                    )
+            )
+
+            // Quick meeting capture settings right inside the step
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto-Detect Meeting Apps")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                        Text("Prompt automatically when Zoom, Google Meet, Microsoft Teams, or Discord activates (manage Blacklist in Meetings).")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $settingsStore.settings.meetingAutoDetectCalls)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+
+                Divider().opacity(0.25)
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("System & App Audio Capture")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                        Text("Needed by Meeting Recorder and Audio Transcriber to hear other participants or YouTube/lecture audio.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    if localState.hasScreenAudioPermission {
+                        Label("Granted", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.16, green: 0.76, blue: 0.44))
+                    } else {
+                        Button("Grant Audio Access") {
+                            _ = SystemAudioRecorder.requestScreenAudioPermission()
+                            localState.hasScreenAudioPermission = SystemAudioRecorder.hasScreenAudioPermission()
+                            if !localState.hasScreenAudioPermission,
+                               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(stepAccent)
+                        .foregroundStyle(accentForeground)
+                        .controlSize(.small)
+                    }
+                }
+            }
+            .padding(13)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(cardFill)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+            )
+
+            MonochromeFeatureGrid(
+                items: FeatureCardItem.meetingCapabilities,
+                isDark: isDark,
+                columnsCount: 2,
+                accent: stepAccent
+            )
+        }
+    }
+
+    // MARK: - Step 5: Notetaker & Workspace Organization (Optional)
+
+    private func step5NotetakerOptionalView(spacious: Bool) -> some View {
         let validation = notesFolderValidation
 
         return VStack(alignment: .leading, spacing: spacious ? 14 : 11) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Notetaker Setup (Optional)")
-                        .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                    Text("Notetaker, Folders & Vault Setup (Optional)")
+                        .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
                         .foregroundStyle(primaryText)
-                    Text("Capture voice notes directly to Markdown (.md) files and review before saving. You can skip and configure this anytime.")
+                    Text("Capture voice notes directly to Markdown (.md) files, preview headings Obsidian-style, and keep everything organized in Folders.")
                         .font(.system(size: 12))
                         .foregroundStyle(secondaryText)
                 }
@@ -1007,7 +1286,7 @@ struct WelcomeExperienceView: View {
                 Button("Skip for now") {
                     localState.notetakerFolderNotice = nil
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                        localState.step = 5
+                        localState.step = 6
                     }
                 }
                 .buttonStyle(.bordered)
@@ -1020,9 +1299,9 @@ struct WelcomeExperienceView: View {
                     hotkeyManager: hotkeyManager,
                     target: .notetaker,
                     title: "Notetaker Hotkey",
-                    subtitle: "Why needed: launches voice note recording from anywhere without overwriting your clipboard.",
+                    subtitle: "Launches Markdown note capture from anywhere without touching your clipboard.",
                     isDark: isDark,
-                    monochrome: true
+                    monochrome: false
                 )
 
                 Divider().opacity(0.25)
@@ -1058,7 +1337,8 @@ struct WelcomeExperienceView: View {
                     shape: .hexagon,
                     icon: validation.valid ? "folder.fill" : "folder.badge.questionmark",
                     isDark: isDark,
-                    size: 34
+                    size: 34,
+                    accentColor: stepAccent
                 )
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -1072,12 +1352,12 @@ struct WelcomeExperienceView: View {
                                 .foregroundStyle(Color(red: 0.22, green: 0.78, blue: 0.45))
                         }
                     }
-                    Text("Why needed: tells WhiteDictate where to save your reviewed .md notes on disk.")
+                    Text("Tells WhiteDictate where to save your reviewed .md notes (Obsidian vaults, iCloud, or local folders).")
                         .font(.system(size: 11))
                         .foregroundStyle(secondaryText)
                     Text(validation.message)
                         .font(.system(size: 11, weight: validation.valid ? .medium : .regular))
-                        .foregroundStyle(validation.valid ? primaryText.opacity(0.82) : secondaryText)
+                        .foregroundStyle(validation.valid ? primaryText.opacity(0.84) : secondaryText)
                         .lineLimit(2)
                         .truncationMode(.middle)
                 }
@@ -1103,8 +1383,8 @@ struct WelcomeExperienceView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(monoAccentFill)
-                .foregroundStyle(monoAccentForeground)
+                .tint(stepAccent)
+                .foregroundStyle(accentForeground)
                 .controlSize(.small)
             }
             .padding(13)
@@ -1123,76 +1403,31 @@ struct WelcomeExperienceView: View {
             MonochromeFeatureGrid(
                 items: FeatureCardItem.notetakerCapabilities,
                 isDark: isDark,
-                columnsCount: 2
+                columnsCount: 2,
+                accent: stepAccent
             )
         }
     }
 
-    private func selectWelcomeProvider(_ provider: AIProviderKind) {
-        localState.aiValidationTask?.cancel()
-        settingsStore.settings.aiProvider = provider
-        settingsStore.settings.appleIntelligenceCleanup = (provider == .appleIntelligence)
-        let saved = secretsStore.apiKey(for: provider)
-        localState.aiKeyInput = saved
-        localState.aiValidation = .idle
-        if provider.requiresAPIKey && !saved.isEmpty {
-            validateWelcomeAPIKey(provider: provider, key: saved)
-        }
-    }
+    // MARK: - Step 6: Permissions & Live Test
 
-    private func validateWelcomeAPIKey(provider: AIProviderKind, key: String) {
-        localState.aiValidationTask?.cancel()
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            localState.aiValidation = .idle
-            return
-        }
-        localState.aiValidation = .checking
-        localState.aiValidationTask = Task {
-            try? await Task.sleep(nanoseconds: 650_000_000)
-            if Task.isCancelled { return }
-            let outcome = await AIPostProcessor.validateAPIKeyAndFetchModels(
-                provider: provider,
-                apiKey: trimmed,
-                localBaseURL: settingsStore.settings.aiLocalBaseURL
-            )
-            if Task.isCancelled { return }
-            await MainActor.run {
-                if secretsStore.apiKey(for: provider) == trimmed {
-                    localState.aiValidation = outcome.state
-                    if !outcome.models.isEmpty {
-                        secretsStore.discoveredModelsByProvider[provider] = outcome.models
-                        if provider == .google {
-                            let current = settingsStore.settings.selectedModel(for: .google)
-                            if !outcome.models.contains(current),
-                               let best = AIPostProcessor.preferredGoogleModel(from: outcome.models) {
-                                settingsStore.settings.aiModelByProvider[AIProviderKind.google.rawValue] = best
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Step 5: Permissions
-
-    private func step5PermissionsView(spacious: Bool) -> some View {
+    private func step6PermissionsView(spacious: Bool) -> some View {
         let normalKey = ShortcutDisplay.format(keyCode: settingsStore.settings.hotkeyKeyCode, modifiers: settingsStore.settings.hotkeyModifiers)
         let aiKey = ShortcutDisplay.format(keyCode: settingsStore.settings.aiHotkeyKeyCode, modifiers: settingsStore.settings.aiHotkeyModifiers)
         let noteKey = ShortcutDisplay.format(keyCode: settingsStore.settings.notetakerHotkeyKeyCode, modifiers: settingsStore.settings.notetakerHotkeyModifiers)
 
-        return VStack(alignment: .leading, spacing: spacious ? 16 : 12) {
+        return VStack(alignment: .leading, spacing: spacious ? 15 : 12) {
             Text("Enable macOS Permissions")
-                .font(.system(size: spacious ? 16 : 14.5, weight: .semibold))
+                .font(.system(size: spacious ? 16.5 : 14.5, weight: .semibold))
                 .foregroundStyle(primaryText)
 
             permissionCard(
                 icon: "mic.fill",
                 title: "Microphone Access",
-                subtitle: "Captures your voice locally on your Mac.",
+                subtitle: "Captures your voice locally for Dictation, Meetings, and Notetaker.",
                 granted: localState.hasMicPermission,
                 actionTitle: "Grant Access",
+                badgeColor: Color(red: 0.22, green: 0.56, blue: 1.00),
                 spacious: spacious
             ) {
                 AudioRecorder.requestPermission { granted in
@@ -1209,15 +1444,33 @@ struct WelcomeExperienceView: View {
                 subtitle: "Enables global hotkeys (\(normalKey), \(aiKey), \(noteKey)) and Cmd+V auto-paste.",
                 granted: hotkeyManager.isAccessibilityTrusted,
                 actionTitle: "Enable Access",
+                badgeColor: Color(red: 0.66, green: 0.34, blue: 0.96),
                 spacious: spacious
             ) {
                 hotkeyManager.promptForAccessibility()
             }
 
-            if !isStep5Complete {
+            permissionCard(
+                icon: "video.fill",
+                title: "Meeting System Audio (Optional)",
+                subtitle: "Screen & System Audio Recording lets WhiteDictate record Zoom, Google Meet, Teams, Discord, and Audio Transcriber sources.",
+                granted: localState.hasScreenAudioPermission,
+                actionTitle: "Grant Access",
+                badgeColor: Color(red: 0.09, green: 0.72, blue: 0.48),
+                spacious: spacious
+            ) {
+                _ = SystemAudioRecorder.requestScreenAudioPermission()
+                localState.hasScreenAudioPermission = SystemAudioRecorder.hasScreenAudioPermission()
+                if !localState.hasScreenAudioPermission,
+                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+
+            if !isStep6Complete {
                 HStack(spacing: 6) {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(primaryText)
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(stepAccent)
                     Text("Enable both Microphone and Accessibility permissions to finish setup.")
                         .font(.system(size: 12))
                         .foregroundStyle(secondaryText)
@@ -1226,9 +1479,9 @@ struct WelcomeExperienceView: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("Test Your Shortcut", systemImage: "waveform.and.mic")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(primaryText)
+                        Label("Test Your Shortcut Live", systemImage: "waveform.and.mic")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(stepAccent)
                         Spacer()
                         if !localState.shortcutTestText.isEmpty {
                             Button("Clear") {
@@ -1262,15 +1515,15 @@ struct WelcomeExperienceView: View {
                     }
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.75))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                            .fill(isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.82))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(stepAccent.opacity(0.35), lineWidth: 1))
                     )
                 }
                 .padding(spacious ? 16 : 13)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(cardFill)
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                        .fill(stepAccent.opacity(isDark ? 0.12 : 0.06))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(stepAccent.opacity(0.35), lineWidth: 1))
                 )
             }
         }
@@ -1282,6 +1535,7 @@ struct WelcomeExperienceView: View {
         subtitle: String,
         granted: Bool,
         actionTitle: String,
+        badgeColor: Color,
         spacious: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -1289,18 +1543,19 @@ struct WelcomeExperienceView: View {
             if granted {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.22, green: 0.78, blue: 0.45))
+                    .foregroundStyle(Color(red: 0.16, green: 0.76, blue: 0.44))
                     .frame(width: 38, height: 38)
                     .background(
                         Circle()
-                            .fill(Color.green.opacity(0.14))
+                            .fill(Color.green.opacity(0.16))
                     )
             } else {
                 MonochromeBadgeShape(
-                    shape: icon == "mic.fill" ? .circle : .capsule,
+                    shape: icon == "mic.fill" ? .circle : (icon == "keyboard" ? .capsule : .hexagon),
                     icon: icon,
                     isDark: isDark,
-                    size: 36
+                    size: 36,
+                    accentColor: badgeColor
                 )
             }
 
@@ -1318,24 +1573,76 @@ struct WelcomeExperienceView: View {
             if granted {
                 Label("Enabled", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.22, green: 0.78, blue: 0.45))
+                    .foregroundStyle(Color(red: 0.16, green: 0.76, blue: 0.44))
             } else {
                 Button(actionTitle, action: action)
                     .buttonStyle(.borderedProminent)
-                    .tint(monoAccentFill)
-                    .foregroundStyle(monoAccentForeground)
+                    .tint(badgeColor)
+                    .foregroundStyle(Color.white)
                     .controlSize(spacious ? .regular : .small)
             }
         }
-        .padding(spacious ? 18 : 14)
+        .padding(spacious ? 16 : 13)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(cardFill)
+                .fill(granted ? Color.green.opacity(isDark ? 0.08 : 0.05) : cardFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(granted ? Color.green.opacity(0.35) : cardBorder, lineWidth: 1)
+                        .strokeBorder(granted ? Color.green.opacity(0.38) : cardBorder, lineWidth: 1)
                 )
         )
+    }
+
+    private func selectWelcomeProvider(_ provider: AIProviderKind) {
+        localState.aiValidationTask?.cancel()
+        settingsStore.settings.aiProvider = provider
+        settingsStore.settings.appleIntelligenceCleanup = (provider == .appleIntelligence)
+        let saved = secretsStore.apiKey(for: provider)
+        localState.aiKeyInput = saved
+        localState.aiValidation = .idle
+        if provider.requiresAPIKey && !saved.isEmpty {
+            validateWelcomeAPIKey(provider: provider, key: saved)
+        }
+    }
+
+    private func validateWelcomeAPIKey(provider: AIProviderKind, key: String) {
+        localState.aiValidationTask?.cancel()
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard provider.requiresAPIKey else {
+            localState.aiValidation = .idle
+            return
+        }
+        guard !trimmed.isEmpty else {
+            localState.aiValidation = .idle
+            return
+        }
+
+        localState.aiValidation = .checking
+        localState.aiValidationTask = Task {
+            try? await Task.sleep(nanoseconds: 550_000_000)
+            if Task.isCancelled { return }
+            let outcome = await AIPostProcessor.validateAPIKeyAndFetchModels(
+                provider: provider,
+                apiKey: trimmed,
+                localBaseURL: settingsStore.settings.aiLocalBaseURL
+            )
+            if Task.isCancelled { return }
+            await MainActor.run {
+                if secretsStore.apiKey(for: provider) == trimmed {
+                    localState.aiValidation = outcome.state
+                    if !outcome.models.isEmpty {
+                        secretsStore.discoveredModelsByProvider[provider] = outcome.models
+                        if provider == .google {
+                            let current = settingsStore.settings.selectedModel(for: .google)
+                            if !outcome.models.contains(current),
+                               let best = AIPostProcessor.preferredGoogleModel(from: outcome.models) {
+                                settingsStore.settings.aiModelByProvider[AIProviderKind.google.rawValue] = best
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var footerNav: some View {
@@ -1368,8 +1675,8 @@ struct WelcomeExperienceView: View {
                     .padding(.horizontal, 6)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(monoAccentFill)
-                .foregroundStyle(monoAccentForeground)
+                .tint(stepAccent)
+                .foregroundStyle(accentForeground)
                 .disabled(!canAdvanceCurrentStep)
             } else {
                 Button {
@@ -1381,14 +1688,14 @@ struct WelcomeExperienceView: View {
                         .padding(.horizontal, 8)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(monoAccentFill)
-                .foregroundStyle(monoAccentForeground)
+                .tint(stepAccent)
+                .foregroundStyle(accentForeground)
                 .disabled(!canAdvanceCurrentStep)
             }
         }
     }
 
-    private func miniPercentBar(label: String, percent: Int) -> some View {
+    private func miniPercentBar(label: String, percent: Int, barColor: Color) -> some View {
         HStack(spacing: 6) {
             Text(label)
                 .font(.system(size: 11))
@@ -1398,7 +1705,7 @@ struct WelcomeExperienceView: View {
                     .fill(secondaryText.opacity(0.22))
                     .frame(width: 52, height: 5)
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(primaryText)
+                    .fill(barColor)
                     .frame(width: 52.0 * CGFloat(percent) / 100.0, height: 5)
             }
             Text("\(percent)%")

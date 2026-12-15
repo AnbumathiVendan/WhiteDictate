@@ -19,6 +19,7 @@ struct MenuBarContentView: View {
     @ObservedObject var hotkeyManager: HotkeyManager
     @ObservedObject var modelManager: ModelManager
     @ObservedObject var coordinator: DictationCoordinator
+    @ObservedObject var meetingCoordinator: MeetingCoordinator
     @ObservedObject var updateManager: UpdateManager
     @ObservedObject private var localState = MenuBarLocalState()
     @Environment(\.colorScheme) private var systemColorScheme
@@ -26,6 +27,7 @@ struct MenuBarContentView: View {
     let onDictate: () -> Void
     let onAIDictate: () -> Void
     let onNotetaker: () -> Void
+    let onRecordMeeting: () -> Void
     let onOpenSettings: (Int) -> Void
     let onQuit: () -> Void
     let onSizeChanged: (CGSize) -> Void
@@ -401,6 +403,28 @@ struct MenuBarContentView: View {
             .help("Click to select active microphone")
 
             Spacer(minLength: 4)
+
+            Button {
+                onRecordMeeting()
+            } label: {
+                let meetingRec = (meetingCoordinator.state == .recording)
+                HStack(spacing: 4) {
+                    Image(systemName: meetingRec ? "stop.circle.fill" : "video.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(meetingRec ? Color.red : userAccent)
+                    Text(meetingRec ? "Stop Meet" : "Meeting")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule(style: .continuous).fill(meetingRec ? Color.red.opacity(0.18) : palette.cardBackground))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Record / Stop Meeting Notes (Mic + System Audio)")
 
             Button {
                 onOpenSettings(5)
@@ -854,13 +878,13 @@ struct MenuBarContentView: View {
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Recent Transcriptions")
+                Text("Recent Dictations")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(palette.secondaryText)
                 Spacer()
-                if !historyStore.entries.isEmpty {
+                if !historyStore.dictationEntries.isEmpty {
                     Button("View All") {
-                        onOpenSettings(4)
+                        onOpenSettings(10)
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
@@ -868,14 +892,14 @@ struct MenuBarContentView: View {
                 }
             }
 
-            if historyStore.entries.isEmpty {
-                Text("Press \(ShortcutDisplay.format(keyCode: settingsStore.settings.hotkeyKeyCode, modifiers: settingsStore.settings.hotkeyModifiers)) and speak to create your first transcription.")
+            if historyStore.dictationEntries.isEmpty {
+                Text("Press \(ShortcutDisplay.format(keyCode: settingsStore.settings.hotkeyKeyCode, modifiers: settingsStore.settings.hotkeyModifiers)) and speak to create your first dictation.")
                     .font(.system(size: 12))
                     .foregroundStyle(palette.secondaryText)
                     .padding(.vertical, 10)
             } else {
                 VStack(spacing: 6) {
-                    ForEach(historyStore.entries.prefix(2)) { entry in
+                    ForEach(historyStore.dictationEntries.prefix(2)) { entry in
                         HStack(alignment: .top, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(entry.finalText)
@@ -921,12 +945,12 @@ struct MenuBarContentView: View {
     private var footerActions: some View {
         HStack(spacing: 8) {
             Button {
-                onOpenSettings(0)
+                onOpenSettings(8)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "gearshape")
+                    Image(systemName: "house")
                         .font(.system(size: 12.5, weight: .medium))
-                    Text("Settings")
+                    Text("Open App")
                         .font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(palette.primaryText.opacity(0.90))
@@ -939,7 +963,7 @@ struct MenuBarContentView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(",", modifiers: .command)
-            .help("Open WhiteDictate Settings… (⌘,)")
+            .help("Open WhiteDictate Window (⌘,)")
 
             Spacer()
 
