@@ -25,6 +25,14 @@ Fast, private, on-device macOS voice dictation powered by **local speech models*
 
 ## Installing on macOS
 
+### Option 1: Homebrew (Recommended — skips Gatekeeper prompt)
+
+```bash
+brew install --cask --no-quarantine AnbumathiVendan/tap/whitedictate
+```
+
+### Option 2: Direct Download (`.dmg`)
+
 1. Download the latest `WhiteDictate-2.0.0-macOS-arm64.dmg` from the [website](https://anbumathivendan.github.io/WhiteDictate/) or [GitHub Releases](https://github.com/AnbumathiVendan/WhiteDictate/releases).
 2. Drag **WhiteDictate.app** into **Applications**.
 3. Because public builds are ad-hoc signed without a paid Apple Developer certificate, on first launch either:
