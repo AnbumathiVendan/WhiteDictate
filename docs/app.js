@@ -22,6 +22,85 @@ function isNewerVersion(candidateTag, currentTag) {
   return false;
 }
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineMarkdown(text) {
+  const tokens = [];
+  let escaped = escapeHtml(text);
+
+  // Extract inline code first so markdown inside backticks isn't parsed
+  escaped = escaped.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = tokens.push(`<code>${code}</code>`) - 1;
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // Safe links [label](https://...)
+  escaped = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    const idx = tokens.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`) - 1;
+    return `\u0000LINK${idx}\u0000`;
+  });
+
+  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  escaped = escaped.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+  return escaped.replace(/\u0000(?:CODE|LINK)(\d+)\u0000/g, (_, i) => tokens[Number(i)] || "");
+}
+
+function renderMarkdownInto(container, markdownText) {
+  const lines = String(markdownText || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      out.push("</ul>");
+      inList = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      closeList();
+      const level = headingMatch[1].length <= 3 ? "h3" : "h4";
+      out.push(`<${level}>${renderInlineMarkdown(headingMatch[2])}</${level}>`);
+      continue;
+    }
+
+    const listMatch = line.match(/^(?:[-*]|\u2022)\s+(.+)$/);
+    if (listMatch) {
+      if (!inList) {
+        out.push("<ul>");
+        inList = true;
+      }
+      out.push(`<li>${renderInlineMarkdown(listMatch[1])}</li>`);
+      continue;
+    }
+
+    closeList();
+    if (/^---+$/.test(line)) {
+      continue;
+    }
+    out.push(`<p>${renderInlineMarkdown(line)}</p>`);
+  }
+
+  closeList();
+  container.innerHTML = out.join("") || "<p>Automated macOS Apple Silicon release built via GitHub Actions.</p>";
+}
+
 function applyReleaseData(data) {
   const versionPill = document.getElementById("version-pill");
   const dmgBtn = document.getElementById("download-dmg-btn");
@@ -54,7 +133,7 @@ function applyReleaseData(data) {
   }
 
   const body = (data.body || "").trim();
-  releaseNotes.textContent = body || "Automated macOS Apple Silicon release built via GitHub Actions.";
+  renderMarkdownInto(releaseNotes, body || "Automated macOS Apple Silicon release built via GitHub Actions.");
 }
 
 async function hydrateLatestRelease() {

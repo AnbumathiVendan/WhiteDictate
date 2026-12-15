@@ -516,12 +516,61 @@ code {
 
 .release-notes {
   margin: 0;
-  white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--muted);
+}
+
+.release-notes h3,
+.release-notes h4 {
+  margin: 14px 0 8px;
+  color: var(--text);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.release-notes h3:first-child,
+.release-notes h4:first-child {
+  margin-top: 2px;
+}
+
+.release-notes h3 {
+  font-size: 16px;
+}
+
+.release-notes h4 {
+  font-size: 14.5px;
+}
+
+.release-notes p {
+  margin: 0 0 10px;
+}
+
+.release-notes p:last-child,
+.release-notes ul:last-child {
+  margin-bottom: 0;
+}
+
+.release-notes ul {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+}
+
+.release-notes li {
+  margin: 6px 0;
+}
+
+.release-notes strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.release-notes a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .footer {
