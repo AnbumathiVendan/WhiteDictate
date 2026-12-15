@@ -28,7 +28,9 @@ Fast, private, on-device macOS voice dictation powered by **local speech models*
 ### Option 1: Homebrew (Recommended — skips Gatekeeper prompt)
 
 ```bash
-brew install --cask --no-quarantine AnbumathiVendan/tap/whitedictate
+brew tap AnbumathiVendan/tap
+brew trust anbumathivendan/tap
+brew install --cask --no-quarantine whitedictate
 ```
 
 ### Option 2: Direct Download (`.dmg`)
