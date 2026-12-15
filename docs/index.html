@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WhiteDictate — Private On-Device macOS Voice Dictation</title>
   <meta name="description" content="WhiteDictate — Fast, private macOS voice dictation powered by local speech models with Apple Metal, AI post-processing, Voice Translation, Smart App Profiles, and Markdown Notetaker." />
-  <meta name="keywords" content="WhiteDictate, macOS voice dictation, offline speech to text Mac, Apple Silicon dictation, Whisper Mac app, Markdown notetaker" />
+  <meta name="keywords" content="WhiteDictate, White Dictate, macOS voice dictation, offline speech to text Mac, Apple Silicon dictation, Whisper Mac app, Markdown notetaker" />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://anbumathivendan.github.io/WhiteDictate/" />
   <meta property="og:type" content="website" />
@@ -30,7 +30,7 @@
     "@context": "https://schema.org",
     "@type": "WebSite",
     "name": "WhiteDictate",
-    "alternateName": ["WhiteDictate App", "WhiteDictate macOS"],
+    "alternateName": ["White Dictate", "WhiteDictate App", "WhiteDictate macOS"],
     "url": "https://anbumathivendan.github.io/WhiteDictate/"
   }
   </script>
@@ -39,6 +39,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "WhiteDictate",
+    "alternateName": "White Dictate",
     "operatingSystem": "macOS 15.0 or later (Apple Silicon)",
     "applicationCategory": "UtilitiesApplication",
     "softwareVersion": "2.0.0",
@@ -214,7 +215,61 @@
         <div id="release-notes" class="release-notes"><p>Checking GitHub Releases for the latest release notes…</p></div>
       </div>
     </section>
+
+    <section id="faq" class="section">
+      <div class="section-head">
+        <h2>Frequently Asked Questions</h2>
+        <p>Quick answers about WhiteDictate (White Dictate) for Apple Silicon Macs.</p>
+      </div>
+      <div class="steps">
+        <article class="card">
+          <h3>What is WhiteDictate (White Dictate)?</h3>
+          <p>WhiteDictate is a free, MIT-licensed macOS voice dictation app for Apple Silicon (M1 or later) that runs local speech models on Apple Metal or Apple Built-in Speech, with optional AI cleanup, Voice Translation, Smart App Profiles, and an editable Markdown Notetaker.</p>
+        </article>
+        <article class="card">
+          <h3>Is WhiteDictate free and private?</h3>
+          <p>Yes. Speech models run locally on your Mac with zero telemetry or user accounts. Optional Cloud AI post-processing (Gemini, OpenAI, Claude, Groq, OpenRouter, Mistral, DeepSeek) only runs when you add your own API key, stored encrypted with AES-GCM on your Mac.</p>
+        </article>
+        <article class="card">
+          <h3>How do I install WhiteDictate on macOS?</h3>
+          <p>Download the latest <code>.dmg</code> from this site or GitHub Releases, drag <strong>WhiteDictate.app</strong> into <strong>Applications</strong>, clear Gatekeeper once with <code>xattr -cr /Applications/WhiteDictate.app</code> (or right-click → Open), and update anytime from <strong>General → Check for Updates</strong>.</p>
+        </article>
+      </div>
+    </section>
   </main>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is WhiteDictate (White Dictate)?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "WhiteDictate is a free, MIT-licensed macOS voice dictation app for Apple Silicon (M1 or later) that runs local speech models on Apple Metal or Apple Built-in Speech, with optional AI cleanup, Voice Translation, Smart App Profiles, and an editable Markdown Notetaker."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is WhiteDictate free and private?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Speech models run locally on your Mac with zero telemetry or user accounts. Optional Cloud AI post-processing only runs when you configure your own API key, encrypted locally with AES-GCM."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I install WhiteDictate on macOS?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Download the latest .dmg from the WhiteDictate website or GitHub Releases, drag WhiteDictate.app to Applications, clear Gatekeeper once with xattr -cr /Applications/WhiteDictate.app or right-click Open, and update in-app via Check for Updates."
+        }
+      }
+    ]
+  }
+  </script>
 
   <footer class="footer">
     <span>Built by <a href="https://github.com/AnbumathiVendan" target="_blank" rel="noopener">Anbumathi Vendan</a> • MIT License</span>
