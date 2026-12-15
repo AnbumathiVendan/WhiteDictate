@@ -25,12 +25,13 @@ Fast, private, on-device macOS voice dictation powered by **local speech models*
 
 ## Installing on macOS
 
-### Option 1: Homebrew (Recommended — skips Gatekeeper prompt)
+### Option 1: Homebrew
 
 ```bash
 brew tap AnbumathiVendan/tap
 brew trust anbumathivendan/tap
-brew install --cask --no-quarantine whitedictate
+brew install --cask whitedictate
+xattr -cr /Applications/WhiteDictate.app
 ```
 
 ### Option 2: Direct Download (`.dmg`)
