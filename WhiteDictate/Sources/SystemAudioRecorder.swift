@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import CoreGraphics
@@ -35,24 +36,43 @@ final class SystemAudioRecorder: NSObject, @unchecked Sendable {
         CGRequestScreenCaptureAccess()
     }
 
+    /// Instant synchronous snapshot of running regular GUI apps so popovers never open empty.
+    static func instantRunningApps() -> [RunningAudioApp] {
+        let ownBundle = Bundle.main.bundleIdentifier
+        var seen: Set<String> = []
+        var list: [RunningAudioApp] = []
+        for app in NSWorkspace.shared.runningApplications {
+            guard !app.isTerminated,
+                  app.activationPolicy == .regular,
+                  let bid = app.bundleIdentifier,
+                  !bid.isEmpty,
+                  bid != ownBundle,
+                  !seen.contains(bid) else { continue }
+            let name = (app.localizedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            seen.insert(bid)
+            list.append(RunningAudioApp(name: name, bundleIdentifier: bid))
+        }
+        return list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     static func listRunningAudioApps() async -> [RunningAudioApp] {
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        var combined: [String: RunningAudioApp] = [:]
+        for app in instantRunningApps() {
+            combined[app.bundleIdentifier] = app
+        }
+        if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) {
             let ownBundle = Bundle.main.bundleIdentifier
-            var seen: Set<String> = []
-            var list: [RunningAudioApp] = []
             for app in content.applications {
                 let bid = app.bundleIdentifier
                 let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !bid.isEmpty, !name.isEmpty, bid != ownBundle, !seen.contains(bid) else { continue }
-                // Filter out background helpers without regular UI if desired
-                seen.insert(bid)
-                list.append(RunningAudioApp(name: name, bundleIdentifier: bid))
+                guard !bid.isEmpty, !name.isEmpty, bid != ownBundle else { continue }
+                if combined[bid] == nil {
+                    combined[bid] = RunningAudioApp(name: name, bundleIdentifier: bid)
+                }
             }
-            return list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } catch {
-            return []
         }
+        return combined.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     func start(

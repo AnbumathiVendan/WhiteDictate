@@ -61,6 +61,7 @@ final class LiveMeetingPanelController {
         if panel == nil {
             createPanel()
         }
+        panel?.title = meetingCoordinator.sessionMode == .audioTranscriber ? "Audio Transcriber" : "WhiteDictate Meeting"
         syncWindowSize(
             state: meetingCoordinator.state,
             collapsed: meetingCoordinator.isCollapsedToPill,
@@ -115,6 +116,7 @@ final class LiveMeetingPanelController {
         p.sharingType = settingsStore.settings.meetingHideFromScreenShare ? .none : .readOnly
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isMovableByWindowBackground = true
+        p.isReleasedWhenClosed = false
         p.isOpaque = false
         p.backgroundColor = .clear
         p.minSize = NSSize(width: 340, height: 68)

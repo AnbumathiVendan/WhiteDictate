@@ -226,3 +226,107 @@ struct FullWindowFileDropOverlay: View {
         .transition(.opacity)
     }
 }
+
+/// Shared popover for starting System / App-Specific Audio Transcription cleanly on first click.
+struct AudioTranscriberSourcePopover: View {
+    let runningApps: [RunningAudioApp]
+    let isLoading: Bool
+    let accent: Color
+    let onSelectSystemAudio: () -> Void
+    let onSelectApp: (RunningAudioApp) -> Void
+    let onRefresh: () -> Void
+
+    var body: some View {
+        let listHeight: CGFloat = runningApps.isEmpty
+            ? 56
+            : min(210, max(72, CGFloat(runningApps.count) * 34))
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Audio Transcriber (System Audio Only)")
+                .font(.system(size: 13, weight: .bold))
+            Text("Records computer audio only (no microphone) — ideal for YouTube lectures, podcasts, and videos.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button(action: onSelectSystemAudio) {
+                HStack {
+                    Image(systemName: "speaker.wave.3.fill")
+                        .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Entire System Audio")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("Captures all audio playing on your Mac")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11))
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+
+            HStack {
+                Text("OR CAPTURE A SPECIFIC APP")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if isLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Button(action: onRefresh) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Refresh open apps")
+                }
+            }
+
+            if runningApps.isEmpty {
+                Text(isLoading ? "Loading open apps…" : "No other open app windows detected yet.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(runningApps) { app in
+                            Button {
+                                onSelectApp(app)
+                            } label: {
+                                HStack {
+                                    Image(systemName: "app.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(accent)
+                                    Text(app.name)
+                                        .font(.system(size: 12))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Image(systemName: "record.circle")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(height: listHeight)
+            }
+        }
+        .padding(14)
+        .frame(width: 310)
+    }
+}

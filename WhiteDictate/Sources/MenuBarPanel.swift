@@ -17,6 +17,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
     private let meetingCoordinator: MeetingCoordinator
     private let updateManager: UpdateManager
     private let onRecordMeeting: () -> Void
+    private let onShowLiveMeetingPanel: () -> Void
     private let onOpenSettings: (Int) -> Void
     private let onQuit: () -> Void
 
@@ -29,6 +30,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         meetingCoordinator: MeetingCoordinator,
         updateManager: UpdateManager,
         onRecordMeeting: @escaping () -> Void,
+        onShowLiveMeetingPanel: @escaping () -> Void,
         onOpenSettings: @escaping (Int) -> Void,
         onQuit: @escaping () -> Void
     ) {
@@ -40,6 +42,7 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
         self.meetingCoordinator = meetingCoordinator
         self.updateManager = updateManager
         self.onRecordMeeting = onRecordMeeting
+        self.onShowLiveMeetingPanel = onShowLiveMeetingPanel
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         super.init()
@@ -87,6 +90,10 @@ final class MenuBarPanelController: NSObject, NSMenuDelegate {
             onRecordMeeting: { [weak self] in
                 self?.close()
                 self?.onRecordMeeting()
+            },
+            onShowLiveMeetingPanel: { [weak self] in
+                self?.close()
+                self?.onShowLiveMeetingPanel()
             },
             onOpenSettings: { [weak self] tab in
                 self?.close()

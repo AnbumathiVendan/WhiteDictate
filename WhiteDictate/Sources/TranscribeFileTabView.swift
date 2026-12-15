@@ -8,7 +8,7 @@ final class TranscribeFileLocalState: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var showWatchFolderOptions: Bool = false
     @Published var showAudioTranscriberPicker: Bool = false
-    @Published var runningApps: [RunningAudioApp] = []
+    @Published var runningApps: [RunningAudioApp] = SystemAudioRecorder.instantRunningApps()
     @Published var isLoadingApps: Bool = false
     @Published var selectedCategory: TranscriptCategory?
     let multiSelect = MultiSelectTracker<UUID>()
@@ -90,10 +90,35 @@ struct TranscribeFileTabView: View {
 
             Spacer()
 
+            if meetingCoordinator.state != .idle {
+                Button {
+                    meetingCoordinator.onOpenPanelRequested?()
+                } label: {
+                    Label(
+                        meetingCoordinator.sessionMode == .audioTranscriber ? "Show Audio Window" : "Show Live Window",
+                        systemImage: "macwindow"
+                    )
+                    .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+
+                if meetingCoordinator.state == .recording && meetingCoordinator.sessionMode == .audioTranscriber {
+                    Button {
+                        meetingCoordinator.stopAndSummarize()
+                    } label: {
+                        Label("Stop Audio", systemImage: "stop.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                }
+            }
+
             Button {
+                localState.runningApps = SystemAudioRecorder.instantRunningApps()
+                localState.isLoadingApps = true
                 localState.showAudioTranscriberPicker = true
                 Task {
-                    localState.isLoadingApps = true
                     localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
                     localState.isLoadingApps = false
                 }
@@ -104,7 +129,30 @@ struct TranscribeFileTabView: View {
             .buttonStyle(.bordered)
             .disabled(meetingCoordinator.state != .idle)
             .popover(isPresented: $localState.showAudioTranscriberPicker, arrowEdge: .bottom) {
-                audioTranscriberSourcePopover
+                AudioTranscriberSourcePopover(
+                    runningApps: localState.runningApps,
+                    isLoading: localState.isLoadingApps,
+                    accent: accent,
+                    onSelectSystemAudio: {
+                        localState.showAudioTranscriberPicker = false
+                        meetingCoordinator.startAudioTranscriber(sourceLabel: "System Audio", targetApplicationBundleID: nil)
+                    },
+                    onSelectApp: { app in
+                        localState.showAudioTranscriberPicker = false
+                        meetingCoordinator.startAudioTranscriber(
+                            sourceLabel: app.name,
+                            targetApplicationBundleID: app.bundleIdentifier
+                        )
+                    },
+                    onRefresh: {
+                        localState.runningApps = SystemAudioRecorder.instantRunningApps()
+                        localState.isLoadingApps = true
+                        Task {
+                            localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
+                            localState.isLoadingApps = false
+                        }
+                    }
+                )
             }
 
             Button {
@@ -117,87 +165,6 @@ struct TranscribeFileTabView: View {
             .buttonStyle(.borderedProminent)
             .tint(accent)
         }
-    }
-
-    private var audioTranscriberSourcePopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Audio Transcriber (System Audio Only)")
-                .font(.system(size: 13, weight: .bold))
-            Text("Records computer audio only (no microphone) — ideal for YouTube lectures, podcasts, and videos.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                localState.showAudioTranscriberPicker = false
-                meetingCoordinator.startAudioTranscriber(sourceLabel: "System Audio", targetApplicationBundleID: nil)
-            } label: {
-                HStack {
-                    Image(systemName: "speaker.wave.3.fill")
-                        .foregroundStyle(accent)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Entire System Audio")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text("Captures all audio playing on your Mac")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 11))
-                }
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Divider()
-
-            HStack {
-                Text("OR CAPTURE A SPECIFIC APP")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if localState.isLoadingApps {
-                    ProgressView().controlSize(.mini)
-                }
-            }
-
-            ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(localState.runningApps) { app in
-                        Button {
-                            localState.showAudioTranscriberPicker = false
-                            meetingCoordinator.startAudioTranscriber(
-                                sourceLabel: app.name,
-                                targetApplicationBundleID: app.bundleIdentifier
-                            )
-                        } label: {
-                            HStack {
-                                Image(systemName: "app.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(accent)
-                                Text(app.name)
-                                    .font(.system(size: 12))
-                                Spacer()
-                                Image(systemName: "record.circle")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .frame(maxHeight: 200)
-        }
-        .padding(14)
-        .frame(width: 310)
     }
 
     private var dropBarAndControls: some View {

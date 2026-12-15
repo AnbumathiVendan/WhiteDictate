@@ -59,12 +59,12 @@ struct MeetingsTabView: View {
 
                     Spacer()
 
-                    if meetingCoordinator.state == .recording {
+                    if meetingCoordinator.state != .idle {
                         Button {
                             meetingCoordinator.onOpenPanelRequested?()
                         } label: {
-                            Label("Show Live Panel", systemImage: "macwindow")
-                                .font(.system(size: 12, weight: .medium))
+                            Label("Show Live Window", systemImage: "macwindow")
+                                .font(.system(size: 12, weight: .semibold))
                         }
                         .buttonStyle(.bordered)
                     }

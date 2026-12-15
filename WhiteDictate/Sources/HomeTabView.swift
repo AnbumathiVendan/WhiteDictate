@@ -299,61 +299,156 @@ struct HomeTabView: View {
         )
     }
 
-    // MARK: - Quick Actions (4 Core Actions Only)
+    // MARK: - Quick Actions (6 Actions — 3 per row)
 
     private var quickActionsRow: some View {
         let cols = [
             GridItem(.flexible(), spacing: 10),
             GridItem(.flexible(), spacing: 10),
             GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10),
         ]
+        let isDictating = (coordinator.state == .recording && coordinator.sessionKind != .notetaker)
+        let isMeetingActive = (meetingCoordinator.state != .idle)
 
-        return LazyVGrid(columns: cols, spacing: 10) {
-            quickActionTile(
-                title: "New Voice Memo",
-                subtitle: "Record & save Markdown note",
-                icon: "mic.fill",
-                tint: accent
-            ) {
-                if !notetakerManager.hasConfiguredFolder {
-                    guard notetakerManager.ensureFolderSelected(forcePrompt: true) != nil else { return }
+        return VStack(spacing: 10) {
+            if isMeetingActive {
+                HStack(spacing: 10) {
+                    Image(systemName: meetingCoordinator.sessionMode == .audioTranscriber ? "waveform.badge.mic" : "video.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text("\(meetingCoordinator.sessionMode == .audioTranscriber ? "Audio Transcriber" : "Meeting") session active — \(meetingCoordinator.activeAppName)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        meetingCoordinator.onOpenPanelRequested?()
+                    } label: {
+                        Label("Show Live Window", systemImage: "macwindow")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .foregroundStyle(accentFg)
+                    .controlSize(.small)
+
+                    if meetingCoordinator.state == .recording {
+                        Button("Stop") {
+                            meetingCoordinator.stopAndSummarize()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
-                coordinator.startNotetaker()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(accent.opacity(isDark ? 0.14 : 0.08))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(accent.opacity(0.45), lineWidth: 1))
+                )
             }
 
-            quickActionTile(
-                title: "New Meeting",
-                subtitle: "Mic + system audio & AI Q&A",
-                icon: "video.fill",
-                tint: Color(red: 0.24, green: 0.56, blue: 0.96)
-            ) {
-                if !notetakerManager.hasConfiguredFolder {
-                    _ = notetakerManager.ensureFolderSelected(forcePrompt: false)
+            LazyVGrid(columns: cols, spacing: 10) {
+                quickActionTile(
+                    title: isDictating ? "Stop Dictation" : "Start Dictation",
+                    subtitle: isDictating ? "Finish active speech capture" : "Live speech-to-text anywhere",
+                    icon: isDictating ? "stop.circle.fill" : "waveform",
+                    tint: isDictating ? .red : Color(red: 0.94, green: 0.42, blue: 0.24)
+                ) {
+                    coordinator.toggleOrStartManual()
                 }
-                if meetingCoordinator.state == .idle {
-                    meetingCoordinator.startMeeting(appName: "Meeting")
-                } else {
-                    meetingCoordinator.onOpenPanelRequested?()
+
+                quickActionTile(
+                    title: "Start Audio Transcript",
+                    subtitle: isMeetingActive && meetingCoordinator.sessionMode == .audioTranscriber ? "Show active Audio window" : "System or app audio only",
+                    icon: "speaker.wave.2.fill",
+                    tint: Color(red: 0.09, green: 0.72, blue: 0.64)
+                ) {
+                    if meetingCoordinator.state != .idle {
+                        meetingCoordinator.onOpenPanelRequested?()
+                    } else {
+                        localState.runningApps = SystemAudioRecorder.instantRunningApps()
+                        localState.isLoadingApps = true
+                        localState.showAudioTranscriberPicker = true
+                        Task {
+                            localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
+                            localState.isLoadingApps = false
+                        }
+                    }
                 }
-            }
+                .popover(isPresented: $localState.showAudioTranscriberPicker, arrowEdge: .bottom) {
+                    AudioTranscriberSourcePopover(
+                        runningApps: localState.runningApps,
+                        isLoading: localState.isLoadingApps,
+                        accent: accent,
+                        onSelectSystemAudio: {
+                            localState.showAudioTranscriberPicker = false
+                            meetingCoordinator.startAudioTranscriber(sourceLabel: "System Audio", targetApplicationBundleID: nil)
+                        },
+                        onSelectApp: { app in
+                            localState.showAudioTranscriberPicker = false
+                            meetingCoordinator.startAudioTranscriber(
+                                sourceLabel: app.name,
+                                targetApplicationBundleID: app.bundleIdentifier
+                            )
+                        },
+                        onRefresh: {
+                            localState.runningApps = SystemAudioRecorder.instantRunningApps()
+                            localState.isLoadingApps = true
+                            Task {
+                                localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
+                                localState.isLoadingApps = false
+                            }
+                        }
+                    )
+                }
 
-            quickActionTile(
-                title: "Transcribe Audio / Video",
-                subtitle: "Batch queue or system audio",
-                icon: "doc.badge.plus",
-                tint: Color(red: 0.14, green: 0.68, blue: 0.58)
-            ) {
-                onOpenFilesWithCategory(nil)
-            }
+                quickActionTile(
+                    title: "New Voice Memo",
+                    subtitle: "Record & save Markdown note",
+                    icon: "mic.fill",
+                    tint: accent
+                ) {
+                    if !notetakerManager.hasConfiguredFolder {
+                        guard notetakerManager.ensureFolderSelected(forcePrompt: true) != nil else { return }
+                    }
+                    coordinator.startNotetaker()
+                }
 
-            quickActionTile(
-                title: "Models",
-                subtitle: "Speech & speaker engines",
-                icon: "cpu.fill",
-                tint: Color(red: 0.67, green: 0.38, blue: 0.90)
-            ) {
-                onSwitchTab(1)
+                quickActionTile(
+                    title: isMeetingActive && meetingCoordinator.sessionMode == .meeting ? "Show Meeting Window" : "New Meeting",
+                    subtitle: "Mic + system audio & AI Q&A",
+                    icon: "video.fill",
+                    tint: Color(red: 0.24, green: 0.56, blue: 0.96)
+                ) {
+                    if !notetakerManager.hasConfiguredFolder {
+                        _ = notetakerManager.ensureFolderSelected(forcePrompt: false)
+                    }
+                    if meetingCoordinator.state == .idle {
+                        meetingCoordinator.startMeeting(appName: "Meeting")
+                    } else {
+                        meetingCoordinator.onOpenPanelRequested?()
+                    }
+                }
+
+                quickActionTile(
+                    title: "Transcribe Audio / Video",
+                    subtitle: "Batch queue audio or video",
+                    icon: "doc.badge.plus",
+                    tint: Color(red: 0.14, green: 0.68, blue: 0.58)
+                ) {
+                    onOpenFilesWithCategory(nil)
+                }
+
+                quickActionTile(
+                    title: "Models",
+                    subtitle: "Speech & speaker engines",
+                    icon: "cpu.fill",
+                    tint: Color(red: 0.67, green: 0.38, blue: 0.90)
+                ) {
+                    onSwitchTab(1)
+                }
             }
         }
     }
@@ -864,4 +959,7 @@ private final class HomeLocalState: ObservableObject {
     @Published var exportAlertMessage: String = ""
     @Published var isAddingFolder: Bool = false
     @Published var newFolderDraft: String = ""
+    @Published var showAudioTranscriberPicker: Bool = false
+    @Published var runningApps: [RunningAudioApp] = SystemAudioRecorder.instantRunningApps()
+    @Published var isLoadingApps: Bool = false
 }

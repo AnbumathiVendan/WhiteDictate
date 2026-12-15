@@ -28,6 +28,7 @@ struct MenuBarContentView: View {
     let onAIDictate: () -> Void
     let onNotetaker: () -> Void
     let onRecordMeeting: () -> Void
+    let onShowLiveMeetingPanel: () -> Void
     let onOpenSettings: (Int) -> Void
     let onQuit: () -> Void
     let onSizeChanged: (CGSize) -> Void
@@ -404,27 +405,72 @@ struct MenuBarContentView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                onRecordMeeting()
-            } label: {
-                let meetingRec = (meetingCoordinator.state == .recording)
-                HStack(spacing: 4) {
-                    Image(systemName: meetingRec ? "stop.circle.fill" : "video.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(meetingRec ? Color.red : userAccent)
-                    Text(meetingRec ? "Stop Meet" : "Meeting")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.primaryText)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+            if meetingCoordinator.state != .idle {
+                Button {
+                    onShowLiveMeetingPanel()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "macwindow")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(userAccentFg)
+                        Text("Live Window")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(userAccentFg)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule(style: .continuous).fill(userAccent))
+                    .contentShape(Capsule())
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule(style: .continuous).fill(meetingRec ? Color.red.opacity(0.18) : palette.cardBackground))
-                .contentShape(Capsule())
+                .buttonStyle(.plain)
+                .help("Bring back the Live Meeting / Audio Transcriber mini window")
+
+                if meetingCoordinator.state == .recording {
+                    Button {
+                        onRecordMeeting()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.circle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Color.red)
+                            Text("Stop")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.primaryText)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule(style: .continuous).fill(Color.red.opacity(0.18)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop active Meeting / Audio recording")
+                }
+            } else {
+                Button {
+                    onRecordMeeting()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(userAccent)
+                        Text("Meeting")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule(style: .continuous).fill(palette.cardBackground))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Record Meeting Notes (Mic + System Audio)")
             }
-            .buttonStyle(.plain)
-            .help("Record / Stop Meeting Notes (Mic + System Audio)")
 
             Button {
                 onOpenSettings(5)

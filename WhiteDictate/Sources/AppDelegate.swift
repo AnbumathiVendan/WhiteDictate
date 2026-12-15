@@ -304,6 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioTransItem.target = self
         let startNoteItem = captureMenu.addItem(withTitle: "Start / Stop Voice Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
         startNoteItem.target = self
+        let showLiveWinItem = captureMenu.addItem(withTitle: "Show Live Meeting / Audio Window", action: #selector(menuShowLiveMeetingPanel), keyEquivalent: "")
+        showLiveWinItem.target = self
         captureMenu.addItem(.separator())
         let openMeetingsItem = captureMenu.addItem(withTitle: "Meetings & Auto-Detect Blacklist…", action: #selector(menuOpenMeetings), keyEquivalent: "")
         openMeetingsItem.target = self
@@ -428,6 +430,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func menuShowLiveMeetingPanel() {
+        if meetingCoordinator.state != .idle {
+            meetingPanelController.show()
+        } else {
+            openMainWindow(tab: 9)
+        }
+    }
+
     @objc private func menuChooseNotesFolder() {
         _ = notetakerManager.ensureFolderSelected(forcePrompt: true)
     }
@@ -504,6 +514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updateManager: updateManager,
             onRecordMeeting: { [weak self] in
                 self?.menuToggleMeeting()
+            },
+            onShowLiveMeetingPanel: { [weak self] in
+                self?.meetingPanelController.show()
             },
             onOpenSettings: { [weak self] tab in
                 self?.openMainWindow(tab: tab)
