@@ -38,6 +38,12 @@ final class UpdateManager: NSObject, ObservableObject {
     private static let pendingWhatsNewURLKey = "WhiteDictatePendingWhatsNewURL"
 
     private static let builtInChangelog: [String: String] = [
+        "2.1.1": """
+        • Home 3×2 Quick Actions: added Start Dictation and Start Audio Transcript (System Audio) right on Home in a 3-per-row layout
+        • Instant Audio Transcriber App Picker: fixed the first-click empty app list so all open Mac apps appear immediately
+        • Restore Live Meeting / Audio Window: added Show Live Window / Live Window buttons across Menu Bar, Home, Meetings, Transcriptions, and the macOS Menu Bar whenever the mini window is closed mid-session
+        • Plus v2.1.0 Studio Features: Meetings & Sortformer v2.1 speaker separation, Folders & Named People, Batch Queue & Watch Folder, Multi-Format Exports (.srt/.vtt/.docx/.pdf), M4A duration fix, Delete warnings, Back/Forward titlebar history, and 7-step Welcome Guide
+        """,
         "2.1.0": """
         • Studio Workspace Home: quick-launch Voice Memos, Meetings, File Transcriptions, Models, spacious Folders & People cards, drag-scroll carousels, and global file drop across any tab
         • Meeting Recorder & Audio Transcriber: auto-detect Zoom, Google Meet, Microsoft Teams, and Discord (with per-app Blacklist and screen-share hide), record app-specific audio, ask AI live mid-meeting, and separate speakers locally with Sortformer v2.1

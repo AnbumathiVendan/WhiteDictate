@@ -1,13 +1,13 @@
 {
-  "tag_name": "v2.1.0",
-  "version": "2.1.0",
-  "name": "WhiteDictate v2.1.0",
-  "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.1.0",
-  "dmg_name": "WhiteDictate-2.1.0-macOS-arm64.dmg",
-  "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.dmg",
-  "dmg_size": 9078655,
-  "zip_name": "WhiteDictate-2.1.0-macOS-arm64.zip",
-  "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.0/WhiteDictate-2.1.0-macOS-arm64.zip",
-  "zip_size": 7730494,
-  "body": "### What's New in WhiteDictate v2.1.0\n\n- **Redesigned Workspace Home**: Spacious **Folders** and named **People** cards, drag-to-scroll carousels, search bar category + speaker filters, and drop-anywhere audio/video transcription across the entire app.\n- **Meeting Recorder & System Audio Transcriber**: Auto-detect Zoom, Google Meet, Microsoft Teams, and Discord (with per-app **Blacklist** and **Hide from Screen Share**), record app-specific audio without microphone input (lectures, YouTube, podcasts), ask AI questions live mid-meeting, and generate structured summaries.\n- **Local Speaker Separation (Sortformer v2.1) & Named People**: Identify speakers automatically as `Person 1` / `Person 2`, rename them cleanly, browse only renamed speakers under **People**, and auto-categorize interviews, lectures, voice memos, and subtitles.\n- **Full Transcript Studio & Pro Exports**: Synced audio/video timeline with `0.25\u00d7\u20133.0\u00d7` speed, accurate packet-duration handling for `.m4a` files, Side-by-Side Translation, Enter-to-send AI Transcript Chat, and export to `.srt`, `.vtt`, `.docx`, `.pdf`, `.md`, `.html`, and `.json`.\n- **Batch Queue & Watch Folder**: Drop multiple files at once for sequential transcription or point Watch Folder to an exports directory for automatic sidecar `.md` output.\n- **Dictations Archive, History Navigation & Confirmations**: Dedicated **Dictations** tab, History row click-to-highlight inside its target tab, Shift+Click multi-select, confirmation popups on all delete actions, title-bar **Back / Forward** history arrows, collapsible sidebar **Folders** & **People**, updated macOS Menu Bar, full-setup `.json` Backup/Restore (never exporting API keys), Home launch on app open, and a colorful **7-Step Welcome Guide**."
+  "tag_name": "v2.1.1",
+  "version": "2.1.1",
+  "name": "WhiteDictate v2.1.1",
+  "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.1.1",
+  "dmg_name": "WhiteDictate-2.1.1-macOS-arm64.dmg",
+  "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.1/WhiteDictate-2.1.1-macOS-arm64.dmg",
+  "dmg_size": 8977522,
+  "zip_name": "WhiteDictate-2.1.1-macOS-arm64.zip",
+  "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.1/WhiteDictate-2.1.1-macOS-arm64.zip",
+  "zip_size": 7647675,
+  "body": "### What's New in WhiteDictate v2.1.1\n\n- **Home 3\u00d72 Quick Actions**: Added **Start Dictation** and **Start Audio Transcript (System / App Audio)** directly on the Home dashboard in a 3-per-row grid.\n- **Instant Audio Transcriber App List**: Fixed a macOS ScreenCaptureKit timing bug where open apps didn't appear on the very first click\u2014now every running app loads immediately in the source picker.\n- **Restore Closed Mini Windows Anywhere**: Added **Live Window** / **Show Live Window** controls across the Menu Bar popover, macOS Menu Bar (`Meetings & Audio`), **Home**, **Meetings**, and **Transcriptions** so closing the floating Meeting or Audio Transcriber mini window never strands an active session.\n- **v2.1.0 Highlights Included**: Redesigned Workspace Home, Meeting Recorder & System Audio Transcriber, Local Speaker Separation (**Sortformer v2.1**), Folders & Renamed People, Synced Playback & `0.25\u00d7\u20133.0\u00d7` Speed (`.m4a` packet-duration fix), Multi-Format Exports (`.srt`, `.vtt`, `.docx`, `.pdf`, `.md`, `.html`, `.json`), Batch File Queue & Watch Folder, History Click-to-Highlight, Delete Confirmations, Back/Forward History Arrows, Full-Setup `.json` Backup, and Colorful 7-Step Welcome Guide."
 }
