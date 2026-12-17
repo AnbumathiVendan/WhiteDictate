@@ -198,6 +198,8 @@ final class HistoryAudioPlayer: NSObject, AVAudioPlayerDelegate, ObservableObjec
     @Published var currentTimeText: String = "0:00"
     @Published var totalTimeText: String = "0:00"
     private var player: AVAudioPlayer?
+    private var avPlayer: AVPlayer?
+    private var avEndObserver: Any?
     private var progressTimer: Timer?
 
     func togglePlayback(entryID: Int64, url: URL) {
@@ -215,15 +217,55 @@ final class HistoryAudioPlayer: NSObject, AVAudioPlayerDelegate, ObservableObjec
             self.playbackProgress = 0
             newPlayer.play()
             startTimer()
+            return
         }
+
+        // Fallback to AVPlayer so MP4 / MOV / video or AAC transcribed files play cleanly in History
+        let item = AVPlayerItem(url: url)
+        let fallbackPlayer = AVPlayer(playerItem: item)
+        self.avPlayer = fallbackPlayer
+        self.playingEntryID = entryID
+        self.currentTimeText = "0:00"
+        self.playbackProgress = 0
+        self.totalTimeText = Self.formatTime(CMTimeGetSeconds(item.asset.duration))
+        avEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.stop()
+            }
+        }
+        Task { [weak self] in
+            if let dur = try? await item.asset.load(.duration) {
+                let secs = dur.seconds
+                if secs.isFinite && secs > 0 {
+                    await MainActor.run {
+                        guard self?.playingEntryID == entryID else { return }
+                        self?.totalTimeText = Self.formatTime(secs)
+                    }
+                }
+            }
+        }
+        fallbackPlayer.play()
+        startTimer()
     }
 
     func seek(toFraction fraction: Double) {
-        guard let player, player.duration > 0 else { return }
         let clamped = max(0, min(1, fraction))
-        player.currentTime = clamped * player.duration
-        playbackProgress = clamped
-        currentTimeText = Self.formatTime(player.currentTime)
+        if let player, player.duration > 0 {
+            player.currentTime = clamped * player.duration
+            playbackProgress = clamped
+            currentTimeText = Self.formatTime(player.currentTime)
+        } else if let avPlayer, let item = avPlayer.currentItem {
+            let dur = item.duration.seconds
+            guard dur.isFinite && dur > 0 else { return }
+            let targetSecs = clamped * dur
+            avPlayer.seek(to: CMTime(seconds: targetSecs, preferredTimescale: 600))
+            playbackProgress = clamped
+            currentTimeText = Self.formatTime(targetSecs)
+        }
     }
 
     func stop() {
@@ -231,6 +273,12 @@ final class HistoryAudioPlayer: NSObject, AVAudioPlayerDelegate, ObservableObjec
         progressTimer = nil
         player?.stop()
         player = nil
+        if let obs = avEndObserver {
+            NotificationCenter.default.removeObserver(obs)
+            avEndObserver = nil
+        }
+        avPlayer?.pause()
+        avPlayer = nil
         playingEntryID = nil
         playbackProgress = 0
         currentTimeText = "0:00"
@@ -241,9 +289,19 @@ final class HistoryAudioPlayer: NSObject, AVAudioPlayerDelegate, ObservableObjec
         progressTimer?.invalidate()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let p = self.player, p.duration > 0 else { return }
-                self.playbackProgress = min(1.0, max(0, p.currentTime / p.duration))
-                self.currentTimeText = Self.formatTime(p.currentTime)
+                guard let self else { return }
+                if let p = self.player, p.duration > 0 {
+                    self.playbackProgress = min(1.0, max(0, p.currentTime / p.duration))
+                    self.currentTimeText = Self.formatTime(p.currentTime)
+                } else if let ap = self.avPlayer, let item = ap.currentItem {
+                    let dur = item.duration.seconds
+                    let cur = ap.currentTime().seconds
+                    if dur.isFinite && dur > 0 && cur.isFinite {
+                        self.playbackProgress = min(1.0, max(0, cur / dur))
+                        self.currentTimeText = Self.formatTime(cur)
+                        self.totalTimeText = Self.formatTime(dur)
+                    }
+                }
             }
         }
     }
@@ -501,9 +559,9 @@ struct SettingSearchItem: Identifiable {
         SettingSearchItem(id: "notetaker_folder", title: "Markdown Notes Folder", subtitle: "Choose Obsidian vault or local folder for .md notes", tab: 5, tabName: "Notetaker", icon: "folder", keywords: "notetaker markdown md obsidian vault folder"),
         SettingSearchItem(id: "notetaker_hotkey", title: "Notetaker Shortcut & Mode", subtitle: "Hotkey (default ⌥N) and Hold / Tap / Smart Toggle", tab: 5, tabName: "Notetaker", icon: "note.text", keywords: "notetaker hotkey mode hold tap toggle"),
         SettingSearchItem(id: "notetaker_ai", title: "Format Saved .md Notes with AI", subtitle: "Generate Title, Summary, and Key Points", tab: 5, tabName: "Notetaker", icon: "sparkles", keywords: "notetaker ai markdown summary format"),
-        SettingSearchItem(id: "meeting_recorder", title: "Meeting Recorder & Screen Share Visibility", subtitle: "Capture Zoom/Meet/Teams/Discord audio & hide floating panel on screen share", tab: 9, tabName: "Meetings", icon: "video", keywords: "meeting record zoom meet teams discord system audio screencapturekit screen share hide qa summary"),
-        SettingSearchItem(id: "meeting_blacklist", title: "Meeting Auto-Detect Blacklist", subtitle: "Prevent specific apps from triggering automatic meeting popups", tab: 9, tabName: "Meetings", icon: "hand.raised.slash", keywords: "blacklist ignore block auto detect popup meeting discord zoom"),
-        SettingSearchItem(id: "speaker_diarization", title: "Speaker Diarization (Person 1 / Person 2)", subtitle: "Sortformer v2.1 voice separation & speaker naming", tab: 9, tabName: "Meetings", icon: "person.2.wave.2", keywords: "speaker diarization sortformer person 1 2 rename voice"),
+        SettingSearchItem(id: "meeting_recorder", title: "Live Notes (Meetings & System Audio)", subtitle: "Record Mic + System Audio or System Audio Only, & hide floating panel on screen share", tab: 9, tabName: "Live Notes", icon: "waveform.and.mic", keywords: "live notes meeting audio transcriber zoom meet teams discord system audio youtube lecture screencapturekit screen share hide qa summary"),
+        SettingSearchItem(id: "meeting_blacklist", title: "Live Notes Auto-Detect Blacklist", subtitle: "Prevent specific apps from triggering automatic call popups", tab: 9, tabName: "Live Notes", icon: "hand.raised.slash", keywords: "blacklist ignore block auto detect popup meeting live notes discord zoom"),
+        SettingSearchItem(id: "speaker_diarization", title: "Speaker Diarization (Person 1 / Person 2)", subtitle: "Sortformer v2.1 voice separation & speaker naming", tab: 9, tabName: "Live Notes", icon: "person.2.wave.2", keywords: "speaker diarization sortformer person 1 2 rename voice"),
 
         SettingSearchItem(id: "ai_provider", title: "AI Provider & Backup API Keys", subtitle: "Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral, DeepSeek, Multi-Key Failover", tab: 2, tabName: "AI", icon: "sparkles", keywords: "ai gemini openai anthropic claude groq openrouter mistral deepseek ollama lm studio key backup failover multiple"),
         SettingSearchItem(id: "ai_model", title: "AI Model & Presets", subtitle: "Choose gemini-flash-lite-latest or another model", tab: 2, tabName: "AI", icon: "cpu", keywords: "ai model flash lite llama qwen gpt claude mistral deepseek"),
@@ -520,7 +578,7 @@ struct SettingSearchItem: Identifiable {
 
         SettingSearchItem(id: "models_manage", title: "Download & Manage Dictation Models", subtitle: "Local speech models, Apple Speech, Whisper, Moonshine, custom .gguf", tab: 1, tabName: "Models", icon: "cpu", keywords: "models download parakeet whisper moonshine cohere gguf install apple"),
         SettingSearchItem(id: "apple_speech", title: "Apple Built-in Speech (macOS)", subtitle: "Use native macOS Speech Recognition with zero model download", tab: 1, tabName: "Models", icon: "apple.logo", keywords: "apple macos speech sfspeechrecognizer built in native no download"),
-        SettingSearchItem(id: "transcribe_file", title: "Transcriptions, Batch Queue & Audio Transcriber", subtitle: "Drop audio/video files or capture system/app audio cleanly", tab: 3, tabName: "Transcriptions", icon: "doc.badge.plus", keywords: "file batch queue multi audio video mp3 wav m4a mov system app youtube lecture"),
+        SettingSearchItem(id: "transcribe_file", title: "Transcriptions & Batch File Queue", subtitle: "Drop multiple audio or video files anywhere to transcribe cleanly", tab: 3, tabName: "Transcriptions", icon: "doc.badge.plus", keywords: "file batch queue multi audio video mp3 wav m4a mov"),
         SettingSearchItem(id: "subtitle_export", title: "Export Formats (.srt, .vtt, .pdf, .docx, .dote, .html)", subtitle: "Include audio timecodes and export in 11 formats", tab: 3, tabName: "Transcriptions", icon: "captions.bubble", keywords: "srt vtt subtitle pdf docx html csv json dote whitedictate timestamp timecode export markdown"),
         SettingSearchItem(id: "watch_folder", title: "Watch Folder Auto-Transcription", subtitle: "Automatically save .md beside dropped .m4a / .mp3 / .wav files", tab: 3, tabName: "Transcriptions", icon: "folder.badge.gearshape", keywords: "watch folder auto transcribe voice memos m4a mp3 wav"),
         SettingSearchItem(id: "dictations", title: "Dictations Archive", subtitle: "View all voice dictations separated from meetings and files", tab: 10, tabName: "Dictations", icon: "mic.fill", keywords: "dictations voice snippets playback delete multi select"),
@@ -910,8 +968,11 @@ struct SettingsWindowView: View {
                 case .installing:
                     ProgressView().controlSize(.small)
                 default:
-                    Button("Install & Relaunch") {
+                    Button {
                         updateManager.installAvailableUpdate()
+                    } label: {
+                        Text("Install & Relaunch")
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)
@@ -1063,7 +1124,7 @@ struct SettingsWindowView: View {
                 VStack(alignment: isCollapsed ? .center : .leading, spacing: 5) {
                     sidebarButton(tag: 8, title: "Home", icon: "house.fill")
                     sidebarButton(tag: 3, title: "Transcriptions", icon: "doc.badge.plus")
-                    sidebarButton(tag: 9, title: "Meetings", icon: "video.fill")
+                    sidebarButton(tag: 9, title: "Live Notes", icon: "waveform.and.mic")
                     sidebarButton(tag: 10, title: "Dictations", icon: "mic.fill")
                     sidebarButton(tag: 5, title: "Notetaker", icon: "note.text")
                     sidebarButton(tag: 4, title: "History", icon: "clock.arrow.circlepath")
@@ -2275,8 +2336,11 @@ struct SettingsWindowView: View {
                             }
                             .buttonStyle(.bordered)
 
-                            Button("Export Backup…") {
+                            Button {
                                 exportSettingsBackup()
+                            } label: {
+                                Text("Export Backup…")
+                                    .foregroundStyle(accentFg)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(accentBlue)
@@ -2388,6 +2452,7 @@ struct SettingsWindowView: View {
                             } label: {
                                 Label("Add", systemImage: "plus")
                                     .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(accentFg)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(accentBlue)
@@ -2467,6 +2532,7 @@ struct SettingsWindowView: View {
                             } label: {
                                 Label("Add", systemImage: "plus")
                                     .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(accentFg)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(accentBlue)
@@ -2610,14 +2676,20 @@ struct SettingsWindowView: View {
                 case .installing:
                     ProgressView().controlSize(.small)
                 case .available:
-                    Button("Install & Relaunch") {
+                    Button {
                         updateManager.installAvailableUpdate()
+                    } label: {
+                        Text("Install & Relaunch")
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)
                 default:
-                    Button("Check for Updates") {
+                    Button {
                         updateManager.checkForUpdates(userInitiated: true)
+                    } label: {
+                        Text("Check for Updates")
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)
@@ -2908,8 +2980,11 @@ struct SettingsWindowView: View {
                 } else if isInstalled {
                     HStack(spacing: 8) {
                         if !active {
-                            Button("Use") {
+                            Button {
                                 modelManager.activateModel(model)
+                            } label: {
+                                Text("Use")
+                                    .foregroundStyle(accentFg)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(accentBlue)
@@ -2926,6 +3001,7 @@ struct SettingsWindowView: View {
                     } label: {
                         Label("Install", systemImage: "arrow.down.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)
@@ -3108,6 +3184,7 @@ struct SettingsWindowView: View {
                     } label: {
                         Label("Download", systemImage: "arrow.down.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)
@@ -3270,6 +3347,7 @@ struct SettingsWindowView: View {
                         } label: {
                             Label("Choose Files…", systemImage: "folder")
                                 .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(accentFg)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(accentBlue)
@@ -3390,8 +3468,11 @@ struct SettingsWindowView: View {
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                             }
-                            Button(settingsStore.settings.watchFolderPath.isEmpty ? "Choose Folder…" : "Change…") {
+                            Button {
                                 watchFolderService.chooseWatchFolder()
+                            } label: {
+                                Text(settingsStore.settings.watchFolderPath.isEmpty ? "Choose Folder…" : "Change…")
+                                    .foregroundStyle(accentFg)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(accentBlue)
@@ -3487,6 +3568,7 @@ struct SettingsWindowView: View {
                                 } label: {
                                     Label("Open Reader", systemImage: "doc.richtext")
                                         .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(accentFg)
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(accentBlue)
@@ -3758,11 +3840,20 @@ struct SettingsWindowView: View {
                                             }
                                         }
 
-                                        Text(entry.finalText)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(primaryText)
-                                            .lineLimit(3)
-                                            .multilineTextAlignment(.leading)
+                                        let rowDisplay = historyRowDisplay(for: entry)
+                                        if let cleanTitle = rowDisplay.title, !cleanTitle.isEmpty {
+                                            Text(cleanTitle)
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(primaryText)
+                                                .lineLimit(1)
+                                        }
+                                        if !rowDisplay.preview.isEmpty {
+                                            Text(rowDisplay.preview)
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(rowDisplay.title != nil ? secondaryText : primaryText)
+                                                .lineLimit(rowDisplay.title != nil ? 2 : 3)
+                                                .multilineTextAlignment(.leading)
+                                        }
 
                                         HStack(spacing: 8) {
                                             Text(entry.timestamp.formatted(date: .abbreviated, time: .shortened))
@@ -3798,7 +3889,7 @@ struct SettingsWindowView: View {
                                 .buttonStyle(.plain)
 
                                 HStack(spacing: 8) {
-                                    if let url = historyStore.recordingURL(for: entry) {
+                                    if let url = resolvedPlaybackURL(for: entry) {
                                         Button {
                                             audioHelper.togglePlayback(entryID: entry.id, url: url)
                                         } label: {
@@ -4113,6 +4204,114 @@ struct SettingsWindowView: View {
         )
     }
 
+    private func historyRowDisplay(for entry: TranscriptionEntry) -> (title: String?, preview: String) {
+        if entry.sourceKind == .dictation {
+            return (nil, entry.finalText)
+        }
+
+        // 1. Prefer resolved rich document title + transcript snippet for Live Notes and File Transcriptions
+        let linkedDoc: TranscriptDocument? = {
+            if let docID = entry.documentID, let exact = documentStore.document(forID: docID) {
+                return exact
+            }
+            if let direct = documentStore.document(forHistoryEntryID: entry.id) {
+                return direct
+            }
+            if entry.sourceKind == .meeting || entry.sourceKind == .audioCapture {
+                return documentStore.liveNoteDocuments.first(where: {
+                    abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
+                })
+            } else if entry.sourceKind == .file {
+                return documentStore.transcriptionDocuments.first(where: {
+                    abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
+                })
+            }
+            return nil
+        }()
+
+        if let doc = linkedDoc {
+            let docTitle = doc.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawSnippet = doc.previewSnippet.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackPlain = cleanMarkdownForHistoryPreview(entry.finalText, skipTitle: docTitle)
+            return (docTitle.isEmpty ? nil : docTitle, rawSnippet.isEmpty ? fallbackPlain : rawSnippet)
+        }
+
+        // 2. Fallback (e.g. Notetaker Markdown notes or legacy Live Notes): extract clean heading & plain preview
+        var extractedTitle: String?
+        for line in entry.finalText.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("#") {
+                let candidate = trimmed.drop(while: { $0 == "#" || $0 == " " }).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                    extractedTitle = candidate
+                    break
+                }
+            }
+        }
+        let preview = cleanMarkdownForHistoryPreview(entry.finalText, skipTitle: extractedTitle)
+        return (extractedTitle, preview.isEmpty ? entry.finalText : preview)
+    }
+
+    private func cleanMarkdownForHistoryPreview(_ raw: String, skipTitle: String?) -> String {
+        var outLines: [String] = []
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            // Skip heading line if it matches the shown title
+            if trimmed.hasPrefix("#") {
+                let heading = trimmed.drop(while: { $0 == "#" || $0 == " " }).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let skipTitle, heading == skipTitle { continue }
+                if heading.caseInsensitiveCompare("Summary") == .orderedSame
+                    || heading.caseInsensitiveCompare("Timestamped Transcript") == .orderedSame
+                    || heading.caseInsensitiveCompare("Key Points") == .orderedSame {
+                    continue
+                }
+                if !heading.isEmpty { outLines.append(heading) }
+                continue
+            }
+            // Skip italic _Recorded ..._ metadata lines
+            if trimmed.hasPrefix("_Recorded ") && trimmed.hasSuffix("_") { continue }
+            if trimmed.hasPrefix("_No speech") && trimmed.hasSuffix("_") { continue }
+
+            var cleaned = trimmed
+            if cleaned.hasPrefix("- ") || cleaned.hasPrefix("* ") {
+                cleaned = String(cleaned.dropFirst(2))
+            } else if cleaned.hasPrefix("> ") {
+                cleaned = String(cleaned.dropFirst(2))
+            }
+            cleaned = cleaned.replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "__", with: "")
+                .replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.hasPrefix("_") && cleaned.hasSuffix("_") && cleaned.count > 2 {
+                cleaned = String(cleaned.dropFirst().dropLast())
+            }
+            if !cleaned.isEmpty {
+                outLines.append(cleaned)
+            }
+            if outLines.count >= 3 { break }
+        }
+        return outLines.joined(separator: " ")
+    }
+
+    private func resolvedPlaybackURL(for entry: TranscriptionEntry) -> URL? {
+        if let rec = historyStore.recordingURL(for: entry) {
+            return rec
+        }
+        if let docID = entry.documentID,
+           let doc = documentStore.document(forID: docID),
+           let mediaPath = doc.mediaFilePath,
+           FileManager.default.fileExists(atPath: mediaPath) {
+            return URL(fileURLWithPath: mediaPath)
+        }
+        if let linkedDoc = documentStore.document(forHistoryEntryID: entry.id),
+           let mediaPath = linkedDoc.mediaFilePath,
+           FileManager.default.fileExists(atPath: mediaPath) {
+            return URL(fileURLWithPath: mediaPath)
+        }
+        return nil
+    }
+
     private func openHistoryEntryInRespectiveTab(_ entry: TranscriptionEntry) {
         withAnimation(.easeOut(duration: 0.14)) {
             localState.activeReaderDocument = nil
@@ -4136,43 +4335,10 @@ struct SettingsWindowView: View {
                 navigation.selectedTab = 5
             }
 
-        case .meeting:
-            let matchedDoc: TranscriptDocument? = {
-                if let docID = entry.documentID, let exact = documentStore.document(forID: docID) {
-                    return exact
-                }
-                if let linked = documentStore.meetingDocuments.first(where: { $0.historyEntryID == entry.id }) {
-                    return linked
-                }
-                return documentStore.meetingDocuments.first(where: {
-                    abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
-                })
-            }()
-            if let matchedDoc {
-                localState.pendingScrollAnchor = "doc_\(matchedDoc.id.uuidString)"
-            }
+        case .meeting, .audioCapture, .file:
+            let resolvedDoc = documentStore.documentOrFallback(from: entry, historyStore: historyStore)
             withAnimation(.easeOut(duration: 0.14)) {
-                navigation.selectedTab = 9
-            }
-
-        case .file, .audioCapture:
-            localState.transcribeLocalState.searchQuery = ""
-            let matchedDoc: TranscriptDocument? = {
-                if let docID = entry.documentID, let exact = documentStore.document(forID: docID) {
-                    return exact
-                }
-                if let linked = documentStore.transcriptionDocuments.first(where: { $0.historyEntryID == entry.id }) {
-                    return linked
-                }
-                return documentStore.transcriptionDocuments.first(where: {
-                    abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
-                })
-            }()
-            if let matchedDoc {
-                localState.pendingScrollAnchor = "doc_\(matchedDoc.id.uuidString)"
-            }
-            withAnimation(.easeOut(duration: 0.14)) {
-                navigation.selectedTab = 3
+                localState.activeReaderDocument = resolvedDoc
             }
 
         case .dictation:

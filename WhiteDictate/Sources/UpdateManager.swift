@@ -38,6 +38,12 @@ final class UpdateManager: NSObject, ObservableObject {
     private static let pendingWhatsNewURLKey = "WhiteDictatePendingWhatsNewURL"
 
     private static let builtInChangelog: [String: String] = [
+        "2.2.0": """
+        • Unified Live Notes Tab: merged Meetings & System Audio Transcriber into Live Notes with independent Mic/System toggles, running-app picker with real app icons, background transcription, auto-open Transcript Reader on Stop, and clean red LIVE pill
+        • Separated Workspaces & Clean History: dedicated Dictations, Transcriptions, Notetaker, and Live Notes tabs with synchronized bidirectional History deletion and multi-select delete in Notetaker
+        • Word-Level Audio Sync & Seeking: native Parakeet word timestamps + sentence/pause segmentation with AVPlayer precision timing so word highlights track accurately on long files and clicking any word jumps straight to when it was spoken
+        • Reliable Audio, Adaptive Waveforms & Browser Paste: AVCaptureSession audio capture, room-noise-aware waveforms, fixed paste in YouTube/browser search fields, top-left Onboarding Permissions Checklist with live guidance, dark mode contrast fix, and monochrome Welcome redesign with colored badges and buttons
+        """,
         "2.1.1": """
         • Home 3×2 Quick Actions: added Start Dictation and Start Audio Transcript (System Audio) right on Home in a 3-per-row layout
         • Instant Audio Transcriber App Picker: fixed the first-click empty app list so all open Mac apps appear immediately

@@ -61,7 +61,7 @@ final class LiveMeetingPanelController {
         if panel == nil {
             createPanel()
         }
-        panel?.title = meetingCoordinator.sessionMode == .audioTranscriber ? "Audio Transcriber" : "WhiteDictate Meeting"
+        panel?.title = meetingCoordinator.sessionMode == .audioTranscriber ? "Live Notes — Audio" : "WhiteDictate Live Notes"
         syncWindowSize(
             state: meetingCoordinator.state,
             collapsed: meetingCoordinator.isCollapsedToPill,
@@ -107,7 +107,7 @@ final class LiveMeetingPanelController {
             backing: .buffered,
             defer: false
         )
-        p.title = meetingCoordinator.sessionMode == .audioTranscriber ? "Audio Transcriber" : "WhiteDictate Meeting"
+        p.title = meetingCoordinator.sessionMode == .audioTranscriber ? "Live Notes — Audio" : "WhiteDictate Live Notes"
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.standardWindowButton(.miniaturizeButton)?.isHidden = true
@@ -115,6 +115,7 @@ final class LiveMeetingPanelController {
         p.level = .floating
         p.sharingType = settingsStore.settings.meetingHideFromScreenShare ? .none : .readOnly
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hidesOnDeactivate = false
         p.isMovableByWindowBackground = true
         p.isReleasedWhenClosed = false
         p.isOpaque = false
@@ -134,7 +135,9 @@ final class LiveMeetingPanelController {
                 self?.meetingCoordinator.dismissCallDetectedPrompt()
             }
         )
-        p.contentView = NSHostingView(rootView: root)
+        let controller = NSHostingController(rootView: root)
+        controller.safeAreaRegions = []
+        p.contentViewController = controller
 
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let vf = screen.visibleFrame
@@ -233,7 +236,7 @@ struct LiveMeetingPanelView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
-        .padding(.top, 30)
+        .padding(.top, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             ZStack {
@@ -244,12 +247,20 @@ struct LiveMeetingPanelView: View {
         )
     }
 
+    private var liveBadge: some View {
+        Text("LIVE")
+            .font(.system(size: 9, weight: .heavy))
+            .tracking(0.6)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule(style: .continuous).fill(Color.red))
+    }
+
     private var collapsedPillView: some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(Color.red)
-                .frame(width: 8, height: 8)
-            Text(meetingCoordinator.sessionMode == .audioTranscriber ? "Audio" : meetingCoordinator.activeAppName)
+            liveBadge
+            Text(meetingCoordinator.activeAppName)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(palette.primaryText)
                 .lineLimit(1)
@@ -332,7 +343,7 @@ struct LiveMeetingPanelView: View {
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
-        .padding(.top, 30)
+        .padding(.top, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             ZStack {
@@ -346,9 +357,7 @@ struct LiveMeetingPanelView: View {
     private var headerBar: some View {
         HStack(spacing: 8) {
             if meetingCoordinator.state == .recording {
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: 8, height: 8)
+                liveBadge
             } else {
                 Image(systemName: "doc.text.fill")
                     .font(.system(size: 12))
@@ -356,7 +365,7 @@ struct LiveMeetingPanelView: View {
             }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(meetingCoordinator.sessionMode == .audioTranscriber ? "Audio Transcriber — \(meetingCoordinator.activeAppName)" : "\(meetingCoordinator.activeAppName) Notes")
+                Text(meetingCoordinator.sessionMode == .audioTranscriber ? "Live Note — \(meetingCoordinator.activeAppName)" : "\(meetingCoordinator.activeAppName) Live Note")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(palette.primaryText)
                 HStack(spacing: 6) {
@@ -394,8 +403,11 @@ struct LiveMeetingPanelView: View {
                 .controlSize(.small)
                 .help("Collapse to compact bar")
 
-                Button("Stop & Summarize") {
+                Button {
                     meetingCoordinator.stopAndSummarize()
+                } label: {
+                    Text("Stop")
+                        .foregroundStyle(accentFg)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accent)
@@ -408,6 +420,7 @@ struct LiveMeetingPanelView: View {
                 .controlSize(.small)
             }
         }
+        .padding(.leading, 22)
     }
 
     private var diarizerHintBanner: some View {
@@ -523,6 +536,11 @@ struct LiveMeetingPanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             }
+            .onAppear {
+                if let lastID = meetingCoordinator.segments.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
+                }
+            }
             .onChange(of: meetingCoordinator.segments.count) { _, _ in
                 if let lastID = meetingCoordinator.segments.last?.id {
                     withAnimation(.easeOut(duration: 0.15)) {
@@ -577,7 +595,7 @@ struct LiveMeetingPanelView: View {
             }
 
             HStack(spacing: 6) {
-                TextField("Ask AI about this live meeting…", text: $localState.questionText)
+                TextField("Ask AI about this live session…", text: $localState.questionText)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                     .onSubmit {
@@ -599,7 +617,7 @@ struct LiveMeetingPanelView: View {
     private var reviewMarkdownArea: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Meeting Summary Ready")
+                Text("Live Note Summary Ready")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(palette.secondaryText)
                 Spacer()
@@ -637,9 +655,12 @@ struct LiveMeetingPanelView: View {
                 )
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 if localState.confirmDiscard {
-                    Button("Confirm Discard", role: .destructive) {
+                    Text("Delete permanently?")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.red)
+                    Button("Confirm Delete", role: .destructive) {
                         localState.confirmDiscard = false
                         meetingCoordinator.discardMeeting()
                     }
@@ -651,7 +672,7 @@ struct LiveMeetingPanelView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 } else {
-                    Button("Discard") {
+                    Button("Discard / Delete", role: .destructive) {
                         localState.confirmDiscard = true
                     }
                     .buttonStyle(.bordered)
@@ -674,7 +695,8 @@ struct LiveMeetingPanelView: View {
                 Button {
                     _ = meetingCoordinator.saveReviewedNote()
                 } label: {
-                    Label("Save to Notes (.md)", systemImage: "checkmark")
+                    Label("Save to Live Notes", systemImage: "checkmark")
+                        .foregroundStyle(accentFg)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accent)

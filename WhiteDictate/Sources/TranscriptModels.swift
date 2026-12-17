@@ -7,9 +7,19 @@ enum TranscriptCategory: String, CaseIterable, Identifiable, Codable {
     case lecture = "lecture"
     case subtitles = "subtitles"
     case meeting = "meeting"
+    case liveNote = "live_note"
     case dictation = "dictation"
 
     var id: String { rawValue }
+
+    /// Deduplicated user-facing categories (legacy `.meeting` and `.liveNote` both represent Live Note).
+    static var selectableCases: [TranscriptCategory] {
+        [.voiceMemo, .interview, .lecture, .subtitles, .liveNote, .dictation]
+    }
+
+    var canonicalCategory: TranscriptCategory {
+        self == .meeting ? .liveNote : self
+    }
 
     var displayName: String {
         switch self {
@@ -17,7 +27,7 @@ enum TranscriptCategory: String, CaseIterable, Identifiable, Codable {
         case .interview: return "Interview"
         case .lecture: return "Lecture"
         case .subtitles: return "Subtitles"
-        case .meeting: return "Meeting"
+        case .meeting, .liveNote: return "Live Note"
         case .dictation: return "Dictation"
         }
     }
@@ -28,7 +38,7 @@ enum TranscriptCategory: String, CaseIterable, Identifiable, Codable {
         case .interview: return "person.2.fill"
         case .lecture: return "graduationcap.fill"
         case .subtitles: return "captions.bubble.fill"
-        case .meeting: return "video.fill"
+        case .meeting, .liveNote: return "waveform.and.mic"
         case .dictation: return "text.alignleft"
         }
     }
@@ -36,14 +46,14 @@ enum TranscriptCategory: String, CaseIterable, Identifiable, Codable {
     var defaultDisplayMode: TranscriptDisplayMode {
         switch self {
         case .subtitles: return .segments
-        case .voiceMemo, .interview, .lecture, .meeting, .dictation: return .transcript
+        case .voiceMemo, .interview, .lecture, .meeting, .liveNote, .dictation: return .transcript
         }
     }
 
     var defaultSpeakerGrouping: Bool {
         switch self {
         case .subtitles, .dictation: return false
-        case .voiceMemo, .interview, .lecture, .meeting: return true
+        case .voiceMemo, .interview, .lecture, .meeting, .liveNote: return true
         }
     }
 }
@@ -62,25 +72,53 @@ enum TranscriptDisplayMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+struct TranscriptWordTiming: Hashable, Codable {
+    var t0Ms: Int64
+    var t1Ms: Int64
+    var text: String
+}
+
 struct TranscriptSegmentItem: Identifiable, Hashable, Codable {
     let id: UUID
     var t0Ms: Int64
     var t1Ms: Int64
     var speakerID: Int32
     var text: String
+    var words: [TranscriptWordTiming]? = nil
 
     init(
         id: UUID = UUID(),
         t0Ms: Int64,
         t1Ms: Int64,
         speakerID: Int32 = 0,
-        text: String
+        text: String,
+        words: [TranscriptWordTiming]? = nil
     ) {
         self.id = id
         self.t0Ms = t0Ms
         self.t1Ms = t1Ms
         self.speakerID = speakerID
         self.text = text
+        self.words = words
+    }
+
+    static func extractShiftedWords(
+        from rawSegment: wd_transcript_segment_t,
+        offsetMs: Int64
+    ) -> [TranscriptWordTiming]? {
+        guard rawSegment.n_words > 0, let ptr = rawSegment.words else { return nil }
+        var out: [TranscriptWordTiming] = []
+        out.reserveCapacity(Int(rawSegment.n_words))
+        for i in 0..<Int(rawSegment.n_words) {
+            let w = ptr[i]
+            let wText = w.text.map { String(cString: $0) } ?? ""
+            let trimmed = wText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let t0 = offsetMs + max(0, w.t0_ms)
+            let t1 = offsetMs + max(w.t1_ms, w.t0_ms + 40)
+            out.append(TranscriptWordTiming(t0Ms: t0, t1Ms: t1, text: trimmed))
+        }
+        return out.isEmpty ? nil : out
     }
 }
 

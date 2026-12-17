@@ -600,6 +600,7 @@ final class DictationCoordinator: ObservableObject {
             finalText: editedMarkdown,
             saveAudio: settings.saveRecordings,
             sourceKind: .notetaker,
+            noteFilename: savedNote.filename,
             maxEntries: nil
         )
 

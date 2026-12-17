@@ -27,7 +27,7 @@ final class FolderViewLocalState: ObservableObject {
 enum FolderPickerFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case transcriptions = "Transcriptions"
-    case meetings = "Meetings"
+    case meetings = "Live Notes"
     case dictations = "Dictations"
     var id: String { rawValue }
 }
@@ -294,8 +294,8 @@ struct FolderDetailView: View {
             guard doc.folderID != folder.id else { return false }
             switch localState.pickerTypeFilter {
             case .all: break
-            case .transcriptions: guard doc.category != .meeting && doc.category != .dictation else { return false }
-            case .meetings: guard doc.category == .meeting else { return false }
+            case .transcriptions: guard !documentStore.isLiveNoteDocument(doc) && doc.category != .dictation else { return false }
+            case .meetings: guard documentStore.isLiveNoteDocument(doc) else { return false }
             case .dictations: return false
             }
             if q.isEmpty { return true }
@@ -305,8 +305,8 @@ struct FolderDetailView: View {
             guard entry.folderID != folder.id && entry.documentID == nil else { return false }
             switch localState.pickerTypeFilter {
             case .all: break
-            case .transcriptions: guard entry.sourceKind == .file || entry.sourceKind == .audioCapture else { return false }
-            case .meetings: guard entry.sourceKind == .meeting else { return false }
+            case .transcriptions: guard entry.sourceKind == .file else { return false }
+            case .meetings: guard entry.sourceKind == .meeting || entry.sourceKind == .audioCapture else { return false }
             case .dictations: guard entry.sourceKind == .dictation else { return false }
             }
             if q.isEmpty { return true }

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import SwiftUI
 
 @MainActor
@@ -9,6 +10,14 @@ final class NotetakerTabLocalState: ObservableObject {
     @Published var editingNoteContent: String = ""
     @Published var copiedNoteID: String?
     @Published var searchText: String = ""
+    let multiSelect = MultiSelectTracker<String>()
+    private var selectCancellable: AnyCancellable?
+
+    init() {
+        selectCancellable = multiSelect.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
 }
 
 struct NotetakerTabView: View {
@@ -22,6 +31,10 @@ struct NotetakerTabView: View {
 
     private var accentBlue: Color {
         ThemePalette.accentColor(hex: settingsStore.settings.accentColorHex, isDark: isDark)
+    }
+
+    private var accentFg: Color {
+        ThemePalette.accentForeground(hex: settingsStore.settings.accentColorHex, isDark: isDark)
     }
 
     private let noteAmber = Color(red: 1.0, green: 0.68, blue: 0.24)
@@ -67,6 +80,7 @@ struct NotetakerTabView: View {
                             systemImage: isRecordingNote ? "stop.circle.fill" : "mic.badge.plus"
                         )
                         .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(isRecordingNote ? .white : accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(isRecordingNote ? noteAmber : accentBlue)
@@ -141,8 +155,11 @@ struct NotetakerTabView: View {
                     .controlSize(.small)
                 }
 
-                Button(notetakerManager.hasConfiguredFolder ? "Change…" : "Choose Folder…") {
+                Button {
                     _ = notetakerManager.ensureFolderSelected(forcePrompt: true)
+                } label: {
+                    Text(notetakerManager.hasConfiguredFolder ? "Change…" : "Choose Folder…")
+                        .foregroundStyle(accentFg)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accentBlue)
@@ -284,6 +301,46 @@ struct NotetakerTabView: View {
                                 || $0.markdownContent.localizedCaseInsensitiveContains(query)
                                 || $0.filename.localizedCaseInsensitiveContains(query)
                         }
+                    let orderedIDs = filteredNotes.map(\.id)
+                    let selectedCount = localState.multiSelect.selectedIDs.count
+
+                    if !filteredNotes.isEmpty {
+                        HStack(spacing: 8) {
+                            if selectedCount > 0 {
+                                Button("Delete (\(selectedCount))", role: .destructive) {
+                                    let idsToDelete = localState.multiSelect.selectedIDs
+                                    let notesToDelete = filteredNotes.filter { idsToDelete.contains($0.id) }
+                                    let count = notesToDelete.count
+                                    scrollState.pendingDelete = PendingDeleteConfirmation(
+                                        title: "Delete \(count) Note\(count == 1 ? "" : "s")?",
+                                        message: "This will permanently delete the selected Markdown note\(count == 1 ? "" : "s") and matching History entries. This cannot be undone.",
+                                        confirmLabel: "Delete"
+                                    ) {
+                                        for n in notesToDelete {
+                                            notetakerManager.deleteNote(n)
+                                        }
+                                        localState.multiSelect.clear()
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button("Clear") {
+                                    localState.multiSelect.clear()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(secondaryText)
+                            } else {
+                                Button("Select All") {
+                                    localState.multiSelect.selectAll(orderedIDs)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            Spacer()
+                        }
+                    }
 
                     if filteredNotes.isEmpty {
                         Text("No matching notes for \"\(query)\".")
@@ -292,7 +349,20 @@ struct NotetakerTabView: View {
                             .padding(.vertical, 8)
                     } else {
                         ForEach(filteredNotes) { note in
+                        let checked = localState.multiSelect.selectedIDs.contains(note.id)
                         HStack(alignment: .top, spacing: 10) {
+                            Button {
+                                localState.multiSelect.toggle(id: note.id, orderedIDs: orderedIDs)
+                            } label: {
+                                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(checked ? accentBlue : secondaryText)
+                                    .frame(width: 24, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Click to select • Shift+Click to select range")
+
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(note.title)
                                     .font(.system(size: 13, weight: .semibold))
@@ -347,8 +417,8 @@ struct NotetakerTabView: View {
                         .padding(11)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.35))
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                                .fill(checked ? accentBlue.opacity(isDark ? 0.14 : 0.08) : (isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.35)))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(checked ? accentBlue.opacity(0.55) : cardBorder, lineWidth: 1))
                         )
                         .settingAnchor("note_\(note.id)", highlightedID: scrollState.highlightedAnchor, accent: accentBlue, cornerRadius: 10)
                         }
@@ -389,6 +459,7 @@ struct NotetakerTabView: View {
                         }
                     } label: {
                         Label("Save", systemImage: "checkmark")
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)
@@ -408,8 +479,11 @@ struct NotetakerTabView: View {
                     }
                     .buttonStyle(.bordered)
 
-                    Button("Done") {
+                    Button {
                         localState.viewingNote = nil
+                    } label: {
+                        Text("Done")
+                            .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)

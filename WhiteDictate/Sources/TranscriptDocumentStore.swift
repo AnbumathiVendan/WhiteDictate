@@ -111,6 +111,7 @@ final class TranscriptDocumentStore: ObservableObject {
     let documentsDir: URL
     private let foldersURL: URL
     private let ioQueue = DispatchQueue(label: "com.anbu.whitedictate.docstore")
+    var onCascadeDeleteHistoryForDocuments: ((Set<UUID>) -> Void)?
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -166,26 +167,40 @@ final class TranscriptDocumentStore: ObservableObject {
         _ = saveDocument(doc)
     }
 
-    func deleteDocument(id: UUID) {
-        let target = document(forID: id)
-        documents.removeAll { $0.id == id }
+    func deleteDocument(id: UUID, cascadeHistory: Bool = true) {
+        deleteDocuments(ids: [id], cascadeHistory: cascadeHistory)
+    }
+
+    func deleteDocuments(ids: Set<UUID>, cascadeHistory: Bool = true) {
+        guard !ids.isEmpty else { return }
+        var audioPaths: [String] = []
+        var jsonURLs: [URL] = []
+        for id in ids {
+            if let target = document(forID: id), let audioPath = target.mediaFilePath {
+                audioPaths.append(audioPath)
+            }
+            jsonURLs.append(documentsDir.appendingPathComponent("\(id.uuidString).json"))
+        }
+        documents.removeAll { ids.contains($0.id) }
         rebuildPeopleSummary()
-        let url = documentsDir.appendingPathComponent("\(id.uuidString).json")
-        let audioPath = target?.mediaFilePath
         let docsDirPath = documentsDir.path
         ioQueue.async {
-            try? FileManager.default.removeItem(at: url)
-            if let audioPath, audioPath.hasPrefix(docsDirPath) {
+            for url in jsonURLs {
+                try? FileManager.default.removeItem(at: url)
+            }
+            for audioPath in audioPaths where audioPath.hasPrefix(docsDirPath) {
                 try? FileManager.default.removeItem(atPath: audioPath)
             }
         }
+        if cascadeHistory {
+            onCascadeDeleteHistoryForDocuments?(ids)
+        }
     }
 
-    func deleteDocuments(ids: Set<UUID>) {
-        guard !ids.isEmpty else { return }
-        for id in ids {
-            deleteDocument(id: id)
-        }
+    func clearAllDocumentsWithoutCascade() {
+        let allIDs = Set(documents.map(\.id))
+        guard !allIDs.isEmpty else { return }
+        deleteDocuments(ids: allIDs, cascadeHistory: false)
     }
 
     func moveDocuments(ids: Set<UUID>, toFolderID folderID: UUID?) {
@@ -280,8 +295,24 @@ final class TranscriptDocumentStore: ObservableObject {
     /// Creates a rich transient TranscriptDocument wrapper for older History entries
     /// that predate the v2.1.0 document store.
     func documentOrFallback(from entry: TranscriptionEntry, historyStore: HistoryStore) -> TranscriptDocument {
+        if let docID = entry.documentID, let exact = document(forID: docID) {
+            return exact
+        }
         if let existing = document(forHistoryEntryID: entry.id) {
             return existing
+        }
+        if entry.sourceKind == .meeting || entry.sourceKind == .audioCapture {
+            if let liveMatch = liveNoteDocuments.first(where: {
+                abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
+            }) {
+                return liveMatch
+            }
+        } else if entry.sourceKind == .file {
+            if let fileMatch = transcriptionDocuments.first(where: {
+                abs($0.createdAt.timeIntervalSince(entry.timestamp)) < 120
+            }) {
+                return fileMatch
+            }
         }
         let wavPath = historyStore.recordingURL(for: entry)?.path
         let durMs = max(entry.durationMs, 1000)
@@ -336,12 +367,25 @@ final class TranscriptDocumentStore: ObservableObject {
         updateDocument(doc)
     }
 
+    func isLiveNoteDocument(_ doc: TranscriptDocument) -> Bool {
+        if doc.category == .meeting || doc.category == .liveNote { return true }
+        if let path = doc.mediaFilePath,
+           path.contains("/documents/audio-") || path.contains("/documents/meeting-") {
+            return true
+        }
+        return false
+    }
+
     var transcriptionDocuments: [TranscriptDocument] {
-        documents.filter { $0.category != .meeting && $0.category != .dictation }
+        documents.filter { !isLiveNoteDocument($0) && $0.category != .dictation }
+    }
+
+    var liveNoteDocuments: [TranscriptDocument] {
+        documents.filter { isLiveNoteDocument($0) }
     }
 
     var meetingDocuments: [TranscriptDocument] {
-        documents.filter { $0.category == .meeting }
+        liveNoteDocuments
     }
 
     func documents(featuringPersonName name: String) -> [TranscriptDocument] {

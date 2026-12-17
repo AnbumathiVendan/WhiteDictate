@@ -7,9 +7,6 @@ import UniformTypeIdentifiers
 final class TranscribeFileLocalState: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var showWatchFolderOptions: Bool = false
-    @Published var showAudioTranscriberPicker: Bool = false
-    @Published var runningApps: [RunningAudioApp] = SystemAudioRecorder.instantRunningApps()
-    @Published var isLoadingApps: Bool = false
     @Published var selectedCategory: TranscriptCategory?
     let multiSelect = MultiSelectTracker<UUID>()
     private var selectCancellable: AnyCancellable?
@@ -83,77 +80,12 @@ struct TranscribeFileTabView: View {
                 Text("Transcriptions")
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(palette.primaryText)
-                Text("Drop audio/video files anywhere or record live system/app audio cleanly without microphone input.")
+                Text("Drop audio or video files anywhere on this page or auto-transcribe from a Watch Folder.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(palette.secondaryText)
             }
 
             Spacer()
-
-            if meetingCoordinator.state != .idle {
-                Button {
-                    meetingCoordinator.onOpenPanelRequested?()
-                } label: {
-                    Label(
-                        meetingCoordinator.sessionMode == .audioTranscriber ? "Show Audio Window" : "Show Live Window",
-                        systemImage: "macwindow"
-                    )
-                    .font(.system(size: 12, weight: .semibold))
-                }
-                .buttonStyle(.bordered)
-
-                if meetingCoordinator.state == .recording && meetingCoordinator.sessionMode == .audioTranscriber {
-                    Button {
-                        meetingCoordinator.stopAndSummarize()
-                    } label: {
-                        Label("Stop Audio", systemImage: "stop.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                }
-            }
-
-            Button {
-                localState.runningApps = SystemAudioRecorder.instantRunningApps()
-                localState.isLoadingApps = true
-                localState.showAudioTranscriberPicker = true
-                Task {
-                    localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
-                    localState.isLoadingApps = false
-                }
-            } label: {
-                Label("Audio Transcriber", systemImage: "waveform.badge.mic")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .buttonStyle(.bordered)
-            .disabled(meetingCoordinator.state != .idle)
-            .popover(isPresented: $localState.showAudioTranscriberPicker, arrowEdge: .bottom) {
-                AudioTranscriberSourcePopover(
-                    runningApps: localState.runningApps,
-                    isLoading: localState.isLoadingApps,
-                    accent: accent,
-                    onSelectSystemAudio: {
-                        localState.showAudioTranscriberPicker = false
-                        meetingCoordinator.startAudioTranscriber(sourceLabel: "System Audio", targetApplicationBundleID: nil)
-                    },
-                    onSelectApp: { app in
-                        localState.showAudioTranscriberPicker = false
-                        meetingCoordinator.startAudioTranscriber(
-                            sourceLabel: app.name,
-                            targetApplicationBundleID: app.bundleIdentifier
-                        )
-                    },
-                    onRefresh: {
-                        localState.runningApps = SystemAudioRecorder.instantRunningApps()
-                        localState.isLoadingApps = true
-                        Task {
-                            localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
-                            localState.isLoadingApps = false
-                        }
-                    }
-                )
-            }
 
             Button {
                 chooseAudioFiles()

@@ -56,6 +56,8 @@ final class ReaderMediaPlayerController: ObservableObject {
     private var endCancellable: AnyCancellable?
     private var loadedPath: String?
     private var resolvedAudioDurationOverride: Double?
+    private var seekGeneration: Int = 0
+    private var isSeeking: Bool = false
     var isScrubbing: Bool = false
 
     func load(filePath: String?, fallbackDurationMs: Int) {
@@ -73,7 +75,8 @@ final class ReaderMediaPlayerController: ObservableObject {
         loadedPath = path
         resolvedAudioDurationOverride = nil
         let url = URL(fileURLWithPath: path)
-        let item = AVPlayerItem(url: url)
+        let preciseAsset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let item = AVPlayerItem(asset: preciseAsset)
         player.replaceCurrentItem(with: item)
         player.defaultRate = playbackRate
         hasPlayableMedia = true
@@ -125,10 +128,10 @@ final class ReaderMediaPlayerController: ObservableObject {
                 self?.isPlaying = false
             }
 
-        let interval = CMTime(seconds: 0.08, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self, !self.isScrubbing else { return }
+                guard let self, !self.isScrubbing, !self.isSeeking else { return }
                 let secs = time.seconds
                 if let cap = self.resolvedAudioDurationOverride {
                     self.durationSeconds = cap
@@ -172,8 +175,21 @@ final class ReaderMediaPlayerController: ObservableObject {
         let upper = resolvedAudioDurationOverride ?? max(durationSeconds, player.currentItem?.duration.seconds ?? 0)
         let clamped = max(0, min(seconds, max(0, upper)))
         currentTimeSeconds = clamped
+        seekGeneration &+= 1
+        let expectedGen = seekGeneration
+        isSeeking = true
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.seekGeneration == expectedGen else { return }
+                self.isSeeking = false
+            }
+        }
+    }
+
+    func seek(toMs ms: Int64) {
+        // Nudge by +2ms to prevent IEEE-754 truncation from landing 1ms before the clicked word's t0Ms.
+        seek(to: (Double(max(0, ms)) + 2.0) / 1000.0)
     }
 
     func setPlaybackRate(_ newRate: Float) {
@@ -197,6 +213,8 @@ final class ReaderMediaPlayerController: ObservableObject {
         endCancellable = nil
         loadedPath = nil
         resolvedAudioDurationOverride = nil
+        seekGeneration &+= 1
+        isSeeking = false
         isPlaying = false
         isScrubbing = false
         currentTimeSeconds = 0
@@ -260,6 +278,7 @@ final class TranscriptReaderLocalState: ObservableObject {
     let playerController = ReaderMediaPlayerController()
 
     func configureDefaults(for doc: TranscriptDocument) {
+        activeSection = .transcript
         displayMode = doc.category.defaultDisplayMode
         speakerGrouping = doc.category.defaultSpeakerGrouping
         showSideBySideTranslation = (inspectorTab == .translate && !doc.translatedSegments.isEmpty)
@@ -579,147 +598,205 @@ struct TranscriptReaderView: View {
         }
     }
 
+    private var currentPlayheadMs: Int64? {
+        guard playerController.hasPlayableMedia,
+              playerController.isPlaying || playerController.currentTimeSeconds > 0 else {
+            return nil
+        }
+        return Int64(playerController.currentTimeSeconds * 1000.0)
+    }
+
     private var transcriptProseView: some View {
         let blocks = TranscriptFormatter.groupSegments(
             filteredSegments,
             speakerGrouping: localState.speakerGrouping,
             translatedSegments: document.translatedSegments
         )
+        let playMs = currentPlayheadMs
+        let activeBlockID = playMs.flatMap { ms in
+            blocks.first(where: { ms >= $0.t0Ms && ms <= $0.t1Ms })?.id
+        }
 
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                if blocks.isEmpty {
-                    emptyTranscriptPlaceholder
-                } else {
-                    ForEach(blocks) { block in
-                        let spkName = TranscriptFormatter.speakerLabel(
-                            for: block.speakerID,
-                            customNames: document.speakerNames
-                        )
-                        let spkColor = block.speakerID > 0 ? TranscriptFormatter.speakerColor(for: block.speakerID) : accent
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if blocks.isEmpty {
+                        emptyTranscriptPlaceholder
+                    } else {
+                        ForEach(blocks) { block in
+                            let spkName = TranscriptFormatter.speakerLabel(
+                                for: block.speakerID,
+                                customNames: document.speakerNames
+                            )
+                            let spkColor = block.speakerID > 0 ? TranscriptFormatter.speakerColor(for: block.speakerID) : accent
+                            let blockPlayMs: Int64? = {
+                                guard let ms = playMs, ms >= block.t0Ms, ms <= block.t1Ms else { return nil }
+                                return ms
+                            }()
+                            let isBlockActive = (blockPlayMs != nil)
 
-                        HStack(alignment: .top, spacing: 12) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(spkColor.opacity(0.85))
-                                .frame(width: 3)
+                            HStack(alignment: .top, spacing: 12) {
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .fill(spkColor.opacity(isBlockActive ? 1.0 : 0.85))
+                                    .frame(width: 3)
 
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 8) {
+                                        if !spkName.isEmpty {
+                                            Button {
+                                                localState.editingSpeakerID = block.speakerID
+                                                localState.editingSpeakerDraft = spkName
+                                            } label: {
+                                                Text(spkName)
+                                                    .font(.system(size: 12.5, weight: .semibold))
+                                                    .foregroundStyle(spkColor)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 2.5)
+                                                    .background(Capsule().fill(spkColor.opacity(isDark ? 0.16 : 0.11)))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+
+                                        Button {
+                                            localState.playerController.seek(toMs: block.t0Ms)
+                                        } label: {
+                                            Text(TranscriptFormatter.formatRangeTimestamp(t0Ms: block.t0Ms, t1Ms: block.t1Ms))
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(palette.secondaryText)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+
+                                    InteractiveWordTranscriptView(
+                                        segments: block.segments,
+                                        fontSize: 14,
+                                        lineSpacing: 4,
+                                        playheadMs: blockPlayMs,
+                                        isDark: isDark,
+                                        accent: accent
+                                    ) { seekMs in
+                                        localState.playerController.seek(toMs: seekMs)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(14)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(palette.cardBackground.opacity(isBlockActive ? 0.92 : 0.65))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(isBlockActive ? accent.opacity(0.55) : palette.divider.opacity(0.7), lineWidth: isBlockActive ? 1.3 : 1)
+                                    )
+                            )
+                            .id(block.id)
+                        }
+                    }
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 22)
+            }
+            .onChange(of: activeBlockID) { _, newID in
+                if let newID, playerController.isPlaying {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo(newID, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    private var segmentsTimelineView: some View {
+        let segs = filteredSegments
+        let playMs = currentPlayheadMs
+        let activeSegID = playMs.flatMap { ms in
+            segs.first(where: { ms >= $0.t0Ms && ms <= $0.t1Ms })?.id
+        }
+
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if segs.isEmpty {
+                        emptyTranscriptPlaceholder
+                            .padding(24)
+                    } else {
+                        ForEach(segs) { seg in
+                            let spkName = TranscriptFormatter.speakerLabel(
+                                for: seg.speakerID,
+                                customNames: document.speakerNames
+                            )
+                            let spkColor = seg.speakerID > 0 ? TranscriptFormatter.speakerColor(for: seg.speakerID) : accent
+                            let segPlayMs: Int64? = {
+                                guard let ms = playMs, ms >= seg.t0Ms, ms <= seg.t1Ms else { return nil }
+                                return ms
+                            }()
+                            let isSegActive = (segPlayMs != nil)
+
+                            HStack(alignment: .top, spacing: 0) {
+                                VStack(alignment: .center, spacing: 4) {
                                     if !spkName.isEmpty {
                                         Button {
-                                            localState.editingSpeakerID = block.speakerID
+                                            localState.editingSpeakerID = seg.speakerID
                                             localState.editingSpeakerDraft = spkName
                                         } label: {
                                             Text(spkName)
                                                 .font(.system(size: 12.5, weight: .semibold))
                                                 .foregroundStyle(spkColor)
                                                 .padding(.horizontal, 8)
-                                                .padding(.vertical, 2.5)
-                                                .background(Capsule().fill(spkColor.opacity(isDark ? 0.16 : 0.11)))
+                                                .padding(.vertical, 3)
+                                                .background(Capsule().fill(spkColor.opacity(isDark ? 0.16 : 0.12)))
                                         }
                                         .buttonStyle(.plain)
+                                    } else {
+                                        Text("Cue")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(palette.secondaryText)
+                                    }
+                                }
+                                .frame(width: 118, alignment: .center)
+                                .padding(.vertical, 14)
+
+                                Rectangle()
+                                    .fill(spkColor.opacity(isSegActive ? 0.95 : 0.45))
+                                    .frame(width: isSegActive ? 3 : 2)
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    InteractiveWordTranscriptView(
+                                        segments: [seg],
+                                        fontSize: 14,
+                                        lineSpacing: 3,
+                                        playheadMs: segPlayMs,
+                                        isDark: isDark,
+                                        accent: accent
+                                    ) { seekMs in
+                                        localState.playerController.seek(toMs: seekMs)
                                     }
 
                                     Button {
-                                        localState.playerController.seek(to: Double(block.t0Ms) / 1000.0)
+                                        localState.playerController.seek(toMs: seg.t0Ms)
                                     } label: {
-                                        Text(TranscriptFormatter.formatRangeTimestamp(t0Ms: block.t0Ms, t1Ms: block.t1Ms))
-                                            .font(.system(size: 10.5, design: .monospaced))
+                                        Text(TranscriptFormatter.formatRangeTimestamp(t0Ms: seg.t0Ms, t1Ms: seg.t1Ms))
+                                            .font(.system(size: 11, design: .monospaced))
                                             .foregroundStyle(palette.secondaryText)
                                     }
                                     .buttonStyle(.plain)
                                 }
-
-                                Text(block.combinedText)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(palette.primaryText)
-                                    .lineSpacing(4)
-                                    .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(spkColor.opacity(isSegActive ? (isDark ? 0.11 : 0.09) : (isDark ? 0.045 : 0.04)))
+                            .id(seg.id)
+
+                            Divider().opacity(0.25)
                         }
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(palette.cardBackground.opacity(0.65))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(palette.divider.opacity(0.7), lineWidth: 1)
-                                )
-                        )
                     }
                 }
             }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 22)
-        }
-    }
-
-    private var segmentsTimelineView: some View {
-        let segs = filteredSegments
-        return ScrollView {
-            LazyVStack(spacing: 0) {
-                if segs.isEmpty {
-                    emptyTranscriptPlaceholder
-                        .padding(24)
-                } else {
-                    ForEach(segs) { seg in
-                        let spkName = TranscriptFormatter.speakerLabel(
-                            for: seg.speakerID,
-                            customNames: document.speakerNames
-                        )
-                        let spkColor = seg.speakerID > 0 ? TranscriptFormatter.speakerColor(for: seg.speakerID) : accent
-
-                        HStack(alignment: .top, spacing: 0) {
-                            VStack(alignment: .center, spacing: 4) {
-                                if !spkName.isEmpty {
-                                    Button {
-                                        localState.editingSpeakerID = seg.speakerID
-                                        localState.editingSpeakerDraft = spkName
-                                    } label: {
-                                        Text(spkName)
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(spkColor)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Capsule().fill(spkColor.opacity(isDark ? 0.16 : 0.12)))
-                                    }
-                                    .buttonStyle(.plain)
-                                } else {
-                                    Text("Cue")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(palette.secondaryText)
-                                }
-                            }
-                            .frame(width: 118, alignment: .center)
-                            .padding(.vertical, 14)
-
-                            Rectangle()
-                                .fill(spkColor.opacity(0.45))
-                                .frame(width: 2)
-
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(seg.text)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(palette.primaryText)
-                                    .textSelection(.enabled)
-
-                                Button {
-                                    localState.playerController.seek(to: Double(seg.t0Ms) / 1000.0)
-                                } label: {
-                                    Text(TranscriptFormatter.formatRangeTimestamp(t0Ms: seg.t0Ms, t1Ms: seg.t1Ms))
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(palette.secondaryText)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                        }
-                        .background(spkColor.opacity(isDark ? 0.045 : 0.04))
-
-                        Divider().opacity(0.25)
+            .onChange(of: activeSegID) { _, newID in
+                if let newID, playerController.isPlaying {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo(newID, anchor: .center)
                     }
                 }
             }
@@ -809,11 +886,19 @@ struct TranscriptReaderView: View {
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(palette.secondaryText)
                                 }
-                                Text(block.combinedText)
-                                    .font(.system(size: 13.5))
-                                    .foregroundStyle(palette.primaryText)
-                                    .lineSpacing(3.5)
-                                    .textSelection(.enabled)
+                                InteractiveWordTranscriptView(
+                                    segments: block.segments,
+                                    fontSize: 13.5,
+                                    lineSpacing: 3.5,
+                                    playheadMs: {
+                                        guard let ms = currentPlayheadMs, ms >= block.t0Ms, ms <= block.t1Ms else { return nil }
+                                        return ms
+                                    }(),
+                                    isDark: isDark,
+                                    accent: accent
+                                ) { seekMs in
+                                    localState.playerController.seek(to: Double(seekMs) / 1000.0)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1225,14 +1310,15 @@ struct TranscriptReaderView: View {
                     .foregroundStyle(palette.secondaryText)
 
                 Picker("", selection: Binding(
-                    get: { document.category },
+                    get: { document.category.canonicalCategory },
                     set: { newCat in
-                        documentStore.updateCategory(inDocumentID: document.id, category: newCat)
-                        localState.displayMode = newCat.defaultDisplayMode
-                        localState.speakerGrouping = newCat.defaultSpeakerGrouping
+                        let canonical = newCat.canonicalCategory
+                        documentStore.updateCategory(inDocumentID: document.id, category: canonical)
+                        localState.displayMode = canonical.defaultDisplayMode
+                        localState.speakerGrouping = canonical.defaultSpeakerGrouping
                     }
                 )) {
-                    ForEach(TranscriptCategory.allCases) { cat in
+                    ForEach(TranscriptCategory.selectableCases) { cat in
                         Label(cat.displayName, systemImage: cat.systemImage).tag(cat)
                     }
                 }
@@ -1273,10 +1359,15 @@ struct TranscriptReaderView: View {
                                     .textFieldStyle(.roundedBorder)
                                     .font(.system(size: 12))
                                     .onSubmit { commitSpeakerRename(spkID) }
-                                Button("Save") { commitSpeakerRename(spkID) }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(accent)
-                                    .controlSize(.mini)
+                                Button {
+                                    commitSpeakerRename(spkID)
+                                } label: {
+                                    Text("Save")
+                                        .foregroundStyle(accentFg)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(accent)
+                                .controlSize(.mini)
                             }
                         } else {
                             Button {
@@ -1660,5 +1751,267 @@ struct TranscriptReaderView: View {
         let s = total % 60
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
         return String(format: "%02d:%02d", m, s)
+    }
+}
+
+private struct InteractiveWordSpan: Equatable {
+    let range: NSRange
+    let t0Ms: Int64
+    let t1Ms: Int64
+}
+
+private final class WordSyncTextView: NSTextView {
+    var wordSpans: [InteractiveWordSpan] = []
+    var renderedText: String = ""
+    var lastActiveWordIdx: Int? = -999
+    var onSeekMs: ((Int64) -> Void)?
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        guard !wordSpans.isEmpty else { return }
+        let sel = selectedRange()
+        let idx: Int
+        if sel.length > 0 && sel.location != NSNotFound {
+            idx = sel.location
+        } else {
+            let pt = convert(event.locationInWindow, from: nil)
+            let charIdx = characterIndexForInsertion(at: pt)
+            if charIdx != NSNotFound {
+                idx = charIdx
+            } else if sel.location != NSNotFound {
+                idx = sel.location
+            } else {
+                return
+            }
+        }
+        if let exact = wordSpans.first(where: { idx >= $0.range.location && idx <= NSMaxRange($0.range) }) {
+            onSeekMs?(exact.t0Ms)
+        } else if let nearest = wordSpans.min(by: {
+            min(abs(idx - $0.range.location), abs(idx - NSMaxRange($0.range)))
+                < min(abs(idx - $1.range.location), abs(idx - NSMaxRange($1.range)))
+        }) {
+            onSeekMs?(nearest.t0Ms)
+        }
+    }
+}
+
+private struct InteractiveWordTranscriptView: NSViewRepresentable {
+    let segments: [TranscriptSegmentItem]
+    let fontSize: CGFloat
+    let lineSpacing: CGFloat
+    let playheadMs: Int64?
+    let isDark: Bool
+    let accent: Color
+    let onSeekMs: (Int64) -> Void
+
+    func makeNSView(context: Context) -> WordSyncTextView {
+        let tv = WordSyncTextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.drawsBackground = false
+        tv.backgroundColor = .clear
+        tv.isRichText = true
+        tv.importsGraphics = false
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = true
+        tv.textContainerInset = .zero
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = true
+        return tv
+    }
+
+    func updateNSView(_ tv: WordSyncTextView, context: Context) {
+        tv.onSeekMs = onSeekMs
+        let (fullText, spans) = Self.buildTextAndSpans(from: segments)
+
+        let activeIdx: Int? = {
+            guard let ms = playheadMs else { return nil }
+            if let exact = spans.firstIndex(where: { ms >= $0.t0Ms && ms < $0.t1Ms }) {
+                return exact
+            }
+            return spans.lastIndex(where: { ms >= $0.t0Ms })
+        }()
+
+        let textChanged = (tv.renderedText != fullText) || (tv.wordSpans != spans)
+        let highlightChanged = (tv.lastActiveWordIdx != activeIdx)
+        guard textChanged || highlightChanged else { return }
+
+        let baseColor = isDark
+            ? NSColor.white.withAlphaComponent(0.95)
+            : NSColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+        let spokenColor = isDark
+            ? NSColor.white
+            : NSColor.black
+        let highlightBg = NSColor(accent).withAlphaComponent(isDark ? 0.32 : 0.20)
+        let regularFont = NSFont.systemFont(ofSize: fontSize)
+        let activeFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let paraStyle = NSMutableParagraphStyle()
+        paraStyle.lineSpacing = lineSpacing
+
+        let attr = NSMutableAttributedString(
+            string: fullText,
+            attributes: [
+                .font: regularFont,
+                .foregroundColor: baseColor,
+                .paragraphStyle: paraStyle
+            ]
+        )
+
+        if let activeIdx, spans.indices.contains(activeIdx), let tvLen = Optional((fullText as NSString).length) {
+            let activeSpan = spans[activeIdx]
+            if NSMaxRange(activeSpan.range) <= tvLen {
+                attr.addAttributes([
+                    .backgroundColor: highlightBg,
+                    .foregroundColor: spokenColor,
+                    .font: activeFont
+                ], range: activeSpan.range)
+            }
+        }
+
+        let prevSelection = tv.selectedRange()
+        tv.textStorage?.setAttributedString(attr)
+        let totalLen = (fullText as NSString).length
+        if prevSelection.location + prevSelection.length <= totalLen {
+            tv.setSelectedRange(prevSelection)
+        }
+
+        tv.renderedText = fullText
+        tv.wordSpans = spans
+        tv.lastActiveWordIdx = activeIdx
+        if textChanged {
+            tv.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WordSyncTextView, context: Context) -> CGSize? {
+        let width = max(60, proposal.width ?? nsView.bounds.width)
+        guard let tc = nsView.textContainer, let lm = nsView.layoutManager else { return nil }
+        if abs(tc.containerSize.width - width) > 0.5 || tc.containerSize.height != .greatestFiniteMagnitude {
+            tc.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        }
+        lm.ensureLayout(for: tc)
+        let used = lm.usedRect(for: tc)
+        return CGSize(width: width, height: max(fontSize + 4, ceil(used.height + 2)))
+    }
+
+    private static func normalizeWordKey(_ s: String) -> String {
+        String(s.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    private static func buildTextAndSpans(from segments: [TranscriptSegmentItem]) -> (String, [InteractiveWordSpan]) {
+        var combined = ""
+        var spans: [InteractiveWordSpan] = []
+
+        for (segIdx, seg) in segments.enumerated() {
+            if segIdx > 0 && !combined.isEmpty {
+                combined += " "
+            }
+            let baseOffset = (combined as NSString).length
+            let segText = seg.text
+            let nsSeg = segText as NSString
+            let segLen = max(1, nsSeg.length)
+            let segDur = max(Int64(100), seg.t1Ms - seg.t0Ms)
+
+            var rawRanges: [NSRange] = []
+            var scanIdx = 0
+            while scanIdx < nsSeg.length {
+                let ch = nsSeg.character(at: scanIdx)
+                let scalar = UnicodeScalar(ch)
+                let isWS = scalar.map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false
+                if isWS {
+                    scanIdx += 1
+                    continue
+                }
+                let wordStart = scanIdx
+                while scanIdx < nsSeg.length {
+                    let c = nsSeg.character(at: scanIdx)
+                    let sc = UnicodeScalar(c)
+                    let ws = sc.map { CharacterSet.whitespacesAndNewlines.contains($0) } ?? false
+                    if ws { break }
+                    scanIdx += 1
+                }
+                let wordLen = scanIdx - wordStart
+                if wordLen > 0 {
+                    rawRanges.append(NSRange(location: wordStart, length: wordLen))
+                }
+            }
+
+            if let nativeWords = seg.words, !nativeWords.isEmpty, !rawRanges.isEmpty {
+                if rawRanges.count == nativeWords.count {
+                    for (r, nw) in zip(rawRanges, nativeWords) {
+                        let wT0 = nw.t0Ms
+                        let wT1 = max(wT0 + 60, nw.t1Ms)
+                        spans.append(
+                            InteractiveWordSpan(
+                                range: NSRange(location: baseOffset + r.location, length: r.length),
+                                t0Ms: wT0,
+                                t1Ms: wT1
+                            )
+                        )
+                    }
+                } else {
+                    var nwCursor = 0
+                    let rCount = rawRanges.count
+                    for (idx, r) in rawRanges.enumerated() {
+                        let tokenStr = nsSeg.substring(with: r)
+                        let key = normalizeWordKey(tokenStr)
+                        var chosenNW: TranscriptWordTiming?
+                        if !key.isEmpty {
+                            let limit = min(nativeWords.count, nwCursor + 4)
+                            for k in nwCursor..<limit {
+                                if normalizeWordKey(nativeWords[k].text) == key {
+                                    chosenNW = nativeWords[k]
+                                    nwCursor = k + 1
+                                    break
+                                }
+                            }
+                        }
+                        if let nw = chosenNW {
+                            let wT0 = nw.t0Ms
+                            let wT1 = max(wT0 + 60, nw.t1Ms)
+                            spans.append(
+                                InteractiveWordSpan(
+                                    range: NSRange(location: baseOffset + r.location, length: r.length),
+                                    t0Ms: wT0,
+                                    t1Ms: wT1
+                                )
+                            )
+                        } else {
+                            let propIdx = min(
+                                nativeWords.count - 1,
+                                max(0, Int((Double(idx) / Double(max(1, rCount))) * Double(nativeWords.count)))
+                            )
+                            let nw = nativeWords[propIdx]
+                            let wT0 = nw.t0Ms
+                            let wT1 = max(wT0 + 60, nw.t1Ms)
+                            spans.append(
+                                InteractiveWordSpan(
+                                    range: NSRange(location: baseOffset + r.location, length: r.length),
+                                    t0Ms: wT0,
+                                    t1Ms: wT1
+                                )
+                            )
+                        }
+                    }
+                }
+            } else {
+                for r in rawRanges {
+                    let frac0 = Double(r.location) / Double(segLen)
+                    let frac1 = Double(NSMaxRange(r)) / Double(segLen)
+                    let wT0 = seg.t0Ms + Int64(frac0 * Double(segDur))
+                    let wT1 = max(wT0 + 60, seg.t0Ms + Int64(frac1 * Double(segDur)))
+                    spans.append(
+                        InteractiveWordSpan(
+                            range: NSRange(location: baseOffset + r.location, length: r.length),
+                            t0Ms: wT0,
+                            t1Ms: wT1
+                        )
+                    )
+                }
+            }
+            combined += segText
+        }
+
+        return (combined, spans)
     }
 }

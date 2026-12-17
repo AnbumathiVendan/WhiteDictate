@@ -5,11 +5,23 @@ import SwiftUI
 final class MenuBarLocalState: ObservableObject {
     @Published var copiedEntryID: Int64?
     @Published var hoveredEntryID: Int64?
+    @Published var hoveredQuickAction: String?
     @Published var showMicPicker: Bool = false
     @Published var showModelPicker: Bool = false
     @Published var showAIPicker: Bool = false
     @Published var showLanguagePicker: Bool = false
     @Published var showTranslatePicker: Bool = false
+    @Published var showLiveNoteDrawer: Bool = false
+    @Published var liveNoteIncludeMic: Bool = true
+    @Published var liveNoteIncludeSys: Bool = true
+    @Published var liveNoteShowMicList: Bool = false
+    @Published var liveNoteShowSourceOptions: Bool = false
+    @Published var liveNoteSpecificApp: Bool = false
+    @Published var liveNoteSelectedApp: RunningAudioApp?
+    @Published var liveNoteConfirming: Bool = false
+    @Published var isRecentExpanded: Bool = false
+    @Published var runningApps: [RunningAudioApp] = SystemAudioRecorder.instantRunningApps()
+    @Published var isLoadingApps: Bool = false
     @Published var inputDevices: [AudioInputDevice] = AudioDeviceHelper.listInputDevices()
 }
 
@@ -79,6 +91,10 @@ struct MenuBarContentView: View {
                 micPickerDrawer
             }
 
+            if localState.showLiveNoteDrawer {
+                liveNoteDrawer
+            }
+
             if !AudioRecorder.hasPermission() || !hotkeyManager.isAccessibilityTrusted {
                 permissionsBanner
             }
@@ -111,11 +127,17 @@ struct MenuBarContentView: View {
         )
         .preferredColorScheme(isDark ? .dark : .light)
         .onDisappear {
+            localState.hoveredQuickAction = nil
             localState.showMicPicker = false
             localState.showModelPicker = false
             localState.showAIPicker = false
             localState.showLanguagePicker = false
             localState.showTranslatePicker = false
+            localState.showLiveNoteDrawer = false
+            localState.liveNoteShowMicList = false
+            localState.liveNoteShowSourceOptions = false
+            localState.liveNoteConfirming = false
+            localState.isRecentExpanded = false
         }
     }
 
@@ -222,94 +244,262 @@ struct MenuBarContentView: View {
             keyCode: settingsStore.settings.notetakerHotkeyKeyCode,
             modifiers: settingsStore.settings.notetakerHotkeyModifiers
         )
+        let pasteShortcut = ShortcutDisplay.format(
+            keyCode: settingsStore.settings.pasteLastHotkeyKeyCode,
+            modifiers: settingsStore.settings.pasteLastHotkeyModifiers
+        )
         let recNormal = (coordinator.state == .recording && coordinator.sessionKind == .dictation)
         let recAI = (coordinator.state == .recording && coordinator.sessionKind == .aiDictation)
         let recNote = (coordinator.state == .recording && coordinator.sessionKind == .notetaker)
+        let isLiveRecording = (meetingCoordinator.state == .recording)
+        let isLiveActive = (meetingCoordinator.state != .idle)
 
-        return HStack(spacing: 7) {
-            Button(action: onDictate) {
-                HStack(spacing: 5) {
-                    Image(systemName: recNormal ? "stop.fill" : "waveform")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(recNormal ? "Stop" : "Dictate")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Text(normalShortcut)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .opacity(0.68)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .foregroundStyle(isDark ? Color.black : Color.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isDark ? Color.white : Color(white: 0.12))
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !recNormal))
-            .help("Normal Dictation without AI (\(normalShortcut))")
+        let dictHighlighted = recNormal || localState.hoveredQuickAction == "dictate"
+        let aiHighlighted = recAI || localState.hoveredQuickAction == "aiDictate"
+        let noteHighlighted = recNote || localState.hoveredQuickAction == "note"
+        let liveHighlighted = localState.showLiveNoteDrawer || localState.hoveredQuickAction == "liveNotes"
+        let pasteHighlighted = (localState.hoveredQuickAction == "pasteLast" && !historyStore.entries.isEmpty)
+        let homeHighlighted = localState.hoveredQuickAction == "openHome"
 
-            Button(action: onAIDictate) {
-                HStack(spacing: 5) {
-                    Image(systemName: recAI ? "stop.fill" : "sparkles")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(recAI ? "Stop" : "AI")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Text(aiShortcut)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.secondaryText)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+        return VStack(spacing: 7) {
+            // Row 1: Dictate, AI Dictate, Notetaker (all neutral until active or hovered)
+            HStack(spacing: 7) {
+                Button(action: onDictate) {
+                    HStack(spacing: 5) {
+                        Image(systemName: recNormal ? "stop.fill" : "waveform")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(recNormal ? "Stop" : "Dictate")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(normalShortcut)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .opacity(dictHighlighted ? 0.72 : 0.62)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(recNormal ? .white : (dictHighlighted ? userAccentFg : palette.primaryText))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(recNormal ? Color.red : (dictHighlighted ? userAccent : palette.cardBackground))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(dictHighlighted ? Color.clear : palette.divider, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(palette.primaryText)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(recAI ? userAccent.opacity(0.25) : palette.cardBackground)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !recAI))
-            .help("AI-Enhanced Dictation (\(aiShortcut))")
+                .buttonStyle(.plain)
+                .onHover { over in
+                    localState.hoveredQuickAction = over ? "dictate" : (localState.hoveredQuickAction == "dictate" ? nil : localState.hoveredQuickAction)
+                }
+                .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !recNormal))
+                .help("Normal Dictation without AI (\(normalShortcut))")
 
-            Button(action: onNotetaker) {
-                HStack(spacing: 5) {
-                    Image(systemName: recNote ? "stop.fill" : "note.text")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(recNote ? Color.white : Color(red: 1.0, green: 0.68, blue: 0.24))
-                    Text(recNote ? "Stop" : "Note")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Text(noteShortcut)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .opacity(recNote ? 0.85 : 0.65)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                Button(action: onAIDictate) {
+                    HStack(spacing: 5) {
+                        Image(systemName: recAI ? "stop.fill" : "sparkles")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(recAI ? "Stop" : "AI Dictate")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(aiShortcut)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .opacity(aiHighlighted ? 0.75 : 0.62)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(aiHighlighted ? userAccentFg : palette.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(aiHighlighted ? userAccent : palette.cardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(aiHighlighted ? Color.clear : palette.divider, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(recNote ? Color.white : palette.primaryText)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(recNote ? Color(red: 1.0, green: 0.60, blue: 0.18) : palette.cardBackground)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
-                )
+                .buttonStyle(.plain)
+                .onHover { over in
+                    localState.hoveredQuickAction = over ? "aiDictate" : (localState.hoveredQuickAction == "aiDictate" ? nil : localState.hoveredQuickAction)
+                }
+                .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !recAI))
+                .help("AI-Enhanced Dictation (\(aiShortcut))")
+
+                Button(action: onNotetaker) {
+                    HStack(spacing: 5) {
+                        Image(systemName: recNote ? "stop.fill" : "note.text")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(recNote ? .white : (noteHighlighted ? userAccentFg : Color(red: 1.0, green: 0.68, blue: 0.24)))
+                        Text(recNote ? "Stop" : "Note")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(noteShortcut)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .opacity(noteHighlighted ? 0.78 : 0.62)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(recNote ? Color.white : (noteHighlighted ? userAccentFg : palette.primaryText))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(recNote ? Color(red: 1.0, green: 0.60, blue: 0.18) : (noteHighlighted ? userAccent : palette.cardBackground))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(noteHighlighted ? Color.clear : palette.divider, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { over in
+                    localState.hoveredQuickAction = over ? "note" : (localState.hoveredQuickAction == "note" ? nil : localState.hoveredQuickAction)
+                }
+                .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !recNote))
+                .help("Voice Notetaker (.md) (\(noteShortcut))")
             }
-            .buttonStyle(.plain)
-            .disabled(coordinator.state == .finalizing || coordinator.state == .noteReview || (coordinator.state == .recording && !recNote))
-            .help("Voice Notetaker (.md) (\(noteShortcut))")
+
+            // Row 2: Live Notes, Paste Last, Open Home
+            HStack(spacing: 7) {
+                Button {
+                    if isLiveRecording {
+                        meetingCoordinator.stopAndSummarize()
+                    } else if isLiveActive {
+                        onShowLiveMeetingPanel()
+                    } else {
+                        localState.runningApps = SystemAudioRecorder.instantRunningApps()
+                        localState.liveNoteShowMicList = false
+            localState.liveNoteShowSourceOptions = false
+            localState.liveNoteConfirming = false
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            localState.showLiveNoteDrawer.toggle()
+                            if localState.showLiveNoteDrawer {
+                                localState.showMicPicker = false
+                                localState.showModelPicker = false
+                                localState.showAIPicker = false
+                                localState.showLanguagePicker = false
+                                localState.showTranslatePicker = false
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: isLiveRecording ? "stop.circle.fill" : (isLiveActive ? "macwindow" : "waveform.and.mic"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isLiveRecording ? Color.red : (liveHighlighted ? userAccentFg : userAccent))
+                        Text(isLiveRecording ? "Stop Live" : (isLiveActive ? "Live Window" : "Live Notes"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if !isLiveActive {
+                            Image(systemName: localState.showLiveNoteDrawer ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .opacity(0.72)
+                        }
+                    }
+                    .foregroundStyle(liveHighlighted ? userAccentFg : palette.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(liveHighlighted ? userAccent : palette.cardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(liveHighlighted ? Color.clear : palette.divider, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { over in
+                    localState.hoveredQuickAction = over ? "liveNotes" : (localState.hoveredQuickAction == "liveNotes" ? nil : localState.hoveredQuickAction)
+                }
+                .help("Start Live Note (Mic + System or System Audio Only)")
+
+                Button {
+                    coordinator.pasteLastTranscript()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(pasteHighlighted ? userAccentFg : palette.secondaryText)
+                        Text("Paste Last")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(pasteShortcut)
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .opacity(pasteHighlighted ? 0.78 : 0.62)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(pasteHighlighted ? userAccentFg : palette.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(pasteHighlighted ? userAccent : palette.cardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(pasteHighlighted ? Color.clear : palette.divider, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { over in
+                    localState.hoveredQuickAction = over ? "pasteLast" : (localState.hoveredQuickAction == "pasteLast" ? nil : localState.hoveredQuickAction)
+                }
+                .disabled(historyStore.entries.isEmpty)
+                .opacity(historyStore.entries.isEmpty ? 0.50 : 1.0)
+                .help("Paste last dictation into active field (\(pasteShortcut))")
+
+                Button {
+                    onOpenSettings(8)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(homeHighlighted ? userAccentFg : Color(red: 0.24, green: 0.56, blue: 0.96))
+                        Text("Open Home")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(homeHighlighted ? userAccentFg : palette.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(homeHighlighted ? userAccent : palette.cardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(homeHighlighted ? Color.clear : palette.divider, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { over in
+                    localState.hoveredQuickAction = over ? "openHome" : (localState.hoveredQuickAction == "openHome" ? nil : localState.hoveredQuickAction)
+                }
+                .help("Open WhiteDictate Home workspace")
+            }
         }
     }
 
@@ -425,52 +615,27 @@ struct MenuBarContentView: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Bring back the Live Meeting / Audio Transcriber mini window")
-
-                if meetingCoordinator.state == .recording {
-                    Button {
-                        onRecordMeeting()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "stop.circle.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color.red)
-                            Text("Stop")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(palette.primaryText)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule(style: .continuous).fill(Color.red.opacity(0.18)))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stop active Meeting / Audio recording")
-                }
-            } else {
-                Button {
-                    onRecordMeeting()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "video.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(userAccent)
-                        Text("Meeting")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule(style: .continuous).fill(palette.cardBackground))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Record Meeting Notes (Mic + System Audio)")
+                .help("Bring back the Live Note floating window")
             }
+
+            Button {
+                onOpenSettings(3)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.14, green: 0.68, blue: 0.58))
+                    Text("Files")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule(style: .continuous).fill(palette.cardBackground))
+            }
+            .buttonStyle(.plain)
+            .help("Open Audio/Video Transcriptions")
 
             Button {
                 onOpenSettings(5)
@@ -489,7 +654,7 @@ struct MenuBarContentView: View {
                 .background(Capsule(style: .continuous).fill(palette.cardBackground))
             }
             .buttonStyle(.plain)
-            .help("Open Notetaker")
+            .help("Open Notetaker (.md)")
         }
     }
 
@@ -921,68 +1086,392 @@ struct MenuBarContentView: View {
         )
     }
 
-    private var recentSection: some View {
+    private var liveNoteDrawer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Recent Dictations")
-                    .font(.system(size: 11.5, weight: .semibold))
+            if localState.liveNoteConfirming {
+                Text("START LIVE NOTE?")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.5)
                     .foregroundStyle(palette.secondaryText)
-                Spacer()
-                if !historyStore.dictationEntries.isEmpty {
+
+                let summaryText: String = {
+                    var parts: [String] = []
+                    if localState.liveNoteIncludeMic { parts.append("Mic (\(activeMicDisplayName))") }
+                    if localState.liveNoteIncludeSys {
+                        if localState.liveNoteSpecificApp, let app = localState.liveNoteSelectedApp {
+                            parts.append(app.name)
+                        } else {
+                            parts.append("Entire System Audio")
+                        }
+                    }
+                    return parts.joined(separator: " + ")
+                }()
+
+                HStack(spacing: 8) {
+                    if localState.liveNoteIncludeSys, localState.liveNoteSpecificApp, let app = localState.liveNoteSelectedApp {
+                        RunningAppIconView(app: app, size: 18)
+                    } else {
+                        Image(systemName: localState.liveNoteIncludeMic ? "mic.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(userAccent)
+                    }
+                    Text("Are you sure you want to start recording \(summaryText)?")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+                HStack(spacing: 8) {
+                    Button("Cancel") {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            localState.liveNoteShowMicList = false
+            localState.liveNoteShowSourceOptions = false
+            localState.liveNoteConfirming = false
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    Button {
+                        let incMic = localState.liveNoteIncludeMic
+                        let incSys = localState.liveNoteIncludeSys
+                        let app = (incSys && localState.liveNoteSpecificApp) ? localState.liveNoteSelectedApp : nil
+                        let label = app?.name ?? (incSys ? (incMic ? "Live Note" : "System Audio") : "Mic Live Note")
+                        localState.liveNoteShowMicList = false
+            localState.liveNoteShowSourceOptions = false
+            localState.liveNoteConfirming = false
+                        localState.showLiveNoteDrawer = false
+                        meetingCoordinator.startLiveNote(
+                            includeMicrophone: incMic,
+                            includeSystemAudio: incSys,
+                            sourceLabel: label,
+                            targetApplicationBundleID: app?.bundleIdentifier
+                        )
+                    } label: {
+                        Text("Confirm & Start")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(userAccentFg)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(userAccent))
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Text("START LIVE NOTE")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(palette.secondaryText)
+
+                // Separate Microphone Checkbox + Inline Mic Picker
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Button {
+                            localState.liveNoteIncludeMic.toggle()
+                            if !localState.liveNoteIncludeMic { localState.liveNoteShowMicList = false }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: localState.liveNoteIncludeMic ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(localState.liveNoteIncludeMic ? userAccent : palette.secondaryText)
+                                Text("Microphone")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(palette.primaryText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        if localState.liveNoteIncludeMic {
+                            Button {
+                                localState.inputDevices = AudioDeviceHelper.listInputDevices()
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    localState.liveNoteShowMicList.toggle()
+                                    if localState.liveNoteShowMicList { localState.liveNoteShowSourceOptions = false }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(activeMicDisplayName)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Image(systemName: localState.liveNoteShowMicList ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 8.5))
+                                        .foregroundStyle(palette.secondaryText)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if localState.liveNoteIncludeMic && localState.liveNoteShowMicList {
+                        VStack(spacing: 2) {
+                            micOptionRow(title: "System Default", isSelected: settingsStore.settings.selectedInputDeviceUID == nil, compact: true) {
+                                settingsStore.settings.selectedInputDeviceUID = nil
+                                withAnimation(.easeOut(duration: 0.12)) { localState.liveNoteShowMicList = false }
+                            }
+                            ForEach(localState.inputDevices) { dev in
+                                micOptionRow(title: dev.name, isSelected: settingsStore.settings.selectedInputDeviceUID == dev.uid, compact: true) {
+                                    settingsStore.settings.selectedInputDeviceUID = dev.uid
+                                    withAnimation(.easeOut(duration: 0.12)) { localState.liveNoteShowMicList = false }
+                                }
+                            }
+                        }
+                        .padding(4)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.045)))
+                    }
+                }
+
+                // Separate System Audio Checkbox + Inline Target Source Selector
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Button {
+                            localState.liveNoteIncludeSys.toggle()
+                            if !localState.liveNoteIncludeSys {
+                                localState.liveNoteSpecificApp = false
+                                localState.liveNoteShowSourceOptions = false
+                                localState.liveNoteSelectedApp = nil
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: localState.liveNoteIncludeSys ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(localState.liveNoteIncludeSys ? userAccent : palette.secondaryText)
+                                Text("System Audio")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(palette.primaryText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        if localState.liveNoteIncludeSys {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    localState.liveNoteShowSourceOptions.toggle()
+                                    if localState.liveNoteShowSourceOptions { localState.liveNoteShowMicList = false }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(localState.liveNoteSpecificApp
+                                         ? (localState.liveNoteSelectedApp?.name ?? "Specific App…")
+                                         : "Entire System Audio")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Image(systemName: localState.liveNoteShowSourceOptions ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 8.5))
+                                        .foregroundStyle(palette.secondaryText)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    if localState.liveNoteIncludeSys && localState.liveNoteShowSourceOptions {
+                        VStack(spacing: 2) {
+                            micOptionRow(title: "Entire System Audio", isSelected: !localState.liveNoteSpecificApp, compact: true) {
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    localState.liveNoteSpecificApp = false
+                                    localState.liveNoteSelectedApp = nil
+                                    localState.liveNoteShowSourceOptions = false
+                                }
+                            }
+                            micOptionRow(title: "Record Specific App…", isSelected: localState.liveNoteSpecificApp, compact: true) {
+                                localState.runningApps = SystemAudioRecorder.instantRunningApps()
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    localState.liveNoteSpecificApp = true
+                                    localState.liveNoteShowSourceOptions = false
+                                }
+                            }
+                        }
+                        .padding(4)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.045)))
+                    }
+                }
+
+                // Specific app list shown ONLY after user selects "Specific App…"
+                if localState.liveNoteIncludeSys && localState.liveNoteSpecificApp {
+                    if localState.runningApps.isEmpty {
+                        Text("No other running foreground apps.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.secondaryText)
+                            .padding(.vertical, 4)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 3) {
+                                ForEach(localState.runningApps) { app in
+                                    Button {
+                                        localState.liveNoteSelectedApp = app
+                                        withAnimation(.easeOut(duration: 0.14)) {
+                                            localState.liveNoteConfirming = true
+                                        }
+                                    } label: {
+                                        HStack(spacing: 7) {
+                                            RunningAppIconView(app: app, size: 16)
+                                            Text(app.name)
+                                                .font(.system(size: 11.5))
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(palette.secondaryText)
+                                        }
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 4)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.04)))
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .frame(height: min(124, max(32, CGFloat(localState.runningApps.count) * 27)))
+                    }
+                }
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        localState.liveNoteConfirming = true
+                    }
+                } label: {
+                    Text("Start Live Note")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(userAccentFg)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(userAccent))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled((!localState.liveNoteIncludeMic && !localState.liveNoteIncludeSys) || (localState.liveNoteIncludeSys && localState.liveNoteSpecificApp && localState.liveNoteSelectedApp == nil))
+                .opacity(((!localState.liveNoteIncludeMic && !localState.liveNoteIncludeSys) || (localState.liveNoteIncludeSys && localState.liveNoteSpecificApp && localState.liveNoteSelectedApp == nil)) ? 0.45 : 1)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.divider, lineWidth: 1))
+        )
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var recentSection: some View {
+        let totalCount = historyStore.entries.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        localState.isRecentExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                        Text("Recent Transcriptions")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Text("\(totalCount)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(palette.secondaryText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(palette.cardBackground))
+                        Spacer()
+                        Image(systemName: localState.isRecentExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if localState.isRecentExpanded && totalCount > 0 {
                     Button("View All") {
-                        onOpenSettings(10)
+                        onOpenSettings(4)
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(palette.primaryText.opacity(0.75))
+                    .foregroundStyle(userAccent)
                 }
             }
 
-            if historyStore.dictationEntries.isEmpty {
-                Text("Press \(ShortcutDisplay.format(keyCode: settingsStore.settings.hotkeyKeyCode, modifiers: settingsStore.settings.hotkeyModifiers)) and speak to create your first dictation.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
-                    .padding(.vertical, 10)
-            } else {
-                VStack(spacing: 6) {
-                    ForEach(historyStore.dictationEntries.prefix(2)) { entry in
-                        HStack(alignment: .top, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(entry.finalText)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.primaryText)
-                                    .lineLimit(2)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(entry.timestamp.formatted(date: .omitted, time: .shortened) + " • " + String(format: "%.1fs", Double(entry.durationMs) / 1000.0))
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(palette.secondaryText)
-                            }
-
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(entry.finalText, forType: .string)
-                                localState.copiedEntryID = entry.id
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                                    if localState.copiedEntryID == entry.id { localState.copiedEntryID = nil }
+            if localState.isRecentExpanded {
+                if historyStore.entries.isEmpty {
+                    Text("Press \(ShortcutDisplay.format(keyCode: settingsStore.settings.hotkeyKeyCode, modifiers: settingsStore.settings.hotkeyModifiers)) and speak, or start a Live Note.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.vertical, 6)
+                } else {
+                    VStack(spacing: 5) {
+                        ForEach(historyStore.entries.prefix(5)) { entry in
+                            HStack(alignment: .top, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 5) {
+                                        Text(entry.sourceKind.displayName)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(userAccent)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(userAccent.opacity(0.14)))
+                                        Text(entry.timestamp.formatted(date: .omitted, time: .shortened) + " • " + String(format: "%.1fs", Double(entry.durationMs) / 1000.0))
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(palette.secondaryText)
+                                    }
+                                    Text(entry.finalText)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(palette.primaryText)
+                                        .lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                            } label: {
-                                Image(systemName: localState.copiedEntryID == entry.id ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(palette.secondaryText)
-                                    .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    onOpenSettings(4)
+                                }
+
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(entry.finalText, forType: .string)
+                                    localState.copiedEntryID = entry.id
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                                        if localState.copiedEntryID == entry.id { localState.copiedEntryID = nil }
+                                    }
+                                } label: {
+                                    Image(systemName: localState.copiedEntryID == entry.id ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(palette.secondaryText)
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Copy text")
                             }
-                            .buttonStyle(.plain)
-                            .help("Copy text")
-                        }
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(localState.hoveredEntryID == entry.id ? palette.cardHoverBackground : palette.cardBackground)
-                        )
-                        .onHover { hovering in
-                            localState.hoveredEntryID = hovering ? entry.id : nil
+                            .padding(7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(localState.hoveredEntryID == entry.id ? palette.cardHoverBackground : palette.cardBackground)
+                            )
+                            .onHover { hovering in
+                                localState.hoveredEntryID = hovering ? entry.id : nil
+                            }
                         }
                     }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }

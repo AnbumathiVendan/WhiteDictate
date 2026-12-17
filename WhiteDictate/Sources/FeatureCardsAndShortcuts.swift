@@ -63,7 +63,7 @@ struct FeatureCardItem: Identifiable {
             shape: .circle,
             title: "Zoom, Meet, Teams & Discord",
             description: "Auto-detects active calls (with per-app Blacklist control), records mic + system audio, and hides from screen share.",
-            example: "1-click floating Meeting Notetaker",
+            example: "1-click floating Live Notes window",
             tint: Color(red: 0.10, green: 0.72, blue: 0.52)
         ),
         FeatureCardItem(
@@ -79,9 +79,9 @@ struct FeatureCardItem: Identifiable {
             id: "audio_transcriber",
             icon: "waveform.badge.mic",
             shape: .capsule,
-            title: "Audio Transcriber (App Only)",
-            description: "Capture live lectures, podcasts, or YouTube audio directly from any single Mac app without microphone noise.",
-            example: "App audio only → Saved Transcript",
+            title: "System Audio Only Mode",
+            description: "Capture live lectures, podcasts, or YouTube audio from your Mac or any single running app without microphone noise.",
+            example: "System / single app → Live Notes",
             tint: Color(red: 0.56, green: 0.36, blue: 0.96)
         ),
         FeatureCardItem(
@@ -89,7 +89,7 @@ struct FeatureCardItem: Identifiable {
             icon: "doc.badge.gearshape.fill",
             shape: .hexagon,
             title: "Live Q&A, Batch & Watch Folder",
-            description: "Ask AI live mid-meeting, drop multiple audio/video files anywhere, watch folders, and export .srt, .vtt, .docx, or .pdf.",
+            description: "Ask AI live mid-session, drop multiple audio/video files anywhere, watch folders, and export .srt, .vtt, .docx, or .pdf.",
             example: "Transcript • Summary • Chat • Side-by-Side",
             tint: Color(red: 0.95, green: 0.55, blue: 0.16)
         )
@@ -119,7 +119,7 @@ struct FeatureCardItem: Identifiable {
             icon: "folder.fill",
             shape: .capsule,
             title: "Folders & Dictionary Vault",
-            description: "Group Dictations, Meetings, Notes, and Transcriptions into custom folders while teaching WhiteDictate custom words.",
+            description: "Group Dictations, Live Notes, Notes, and Transcriptions into custom folders while teaching WhiteDictate custom words.",
             example: "Lectures • Podcasts • Projects",
             tint: Color(red: 0.22, green: 0.62, blue: 0.95)
         ),
@@ -254,10 +254,7 @@ struct MonochromeFeatureCard: View {
     }
 
     private var cardBorder: Color {
-        if let effectiveAccent {
-            return effectiveAccent.opacity(isDark ? 0.22 : 0.18)
-        }
-        return isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
+        isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
     }
 
     var body: some View {

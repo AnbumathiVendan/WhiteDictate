@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 private final class AccessibilityGuideLocalState: ObservableObject {
     @Published var didAutoCloseScheduled = false
+    @Published var hasMic: Bool = AudioRecorder.hasPermission()
+    @Published var hasScreenAudio: Bool = SystemAudioRecorder.hasScreenAudioPermission()
 }
 
 @MainActor
@@ -54,12 +56,12 @@ final class AccessibilityGuideWindowController {
         ])
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 510, height: 610),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.title = "Enable Accessibility"
+        win.title = "WhiteDictate Permissions"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
@@ -125,32 +127,48 @@ private struct AccessibilityGuideView: View {
         isDark ? Color(white: 0.05).opacity(0.55) : Color.white.opacity(0.35)
     }
 
+    private var isAccessibilityGranted: Bool {
+        hotkeyManager.isAccessibilityTrusted
+    }
+
+    private var isSystemAudioDone: Bool {
+        localState.hasScreenAudio || settingsStore.settings.skippedSystemAudioPrompt
+    }
+
+    private var allRequiredDone: Bool {
+        localState.hasMic && isAccessibilityGranted && isSystemAudioDone
+    }
+
+    private var completedCount: Int {
+        (localState.hasMic ? 1 : 0) + (isAccessibilityGranted ? 1 : 0) + (isSystemAudioDone ? 1 : 0)
+    }
+
     var body: some View {
         ZStack {
             windowTint.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 // Header
                 HStack(spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07))
+                            .fill(allRequiredDone ? Color.green.opacity(0.18) : (isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)))
                             .frame(width: 42, height: 42)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(cardBorder, lineWidth: 1)
+                                    .strokeBorder(allRequiredDone ? Color.green.opacity(0.5) : cardBorder, lineWidth: 1)
                             )
-                        Image(systemName: hotkeyManager.isAccessibilityTrusted ? "checkmark.shield.fill" : "hand.raised.app.fill")
+                        Image(systemName: allRequiredDone ? "checkmark.shield.fill" : "checklist.checked")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(hotkeyManager.isAccessibilityTrusted ? .green : primaryText)
+                            .foregroundStyle(allRequiredDone ? .green : primaryText)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Enable Accessibility Access")
+                        Text("Permissions Checklist")
                             .font(.system(size: 16.5, weight: .bold))
                             .foregroundStyle(primaryText)
-                        Text("Updated builds need Accessibility re-enabled once in System Settings.")
-                            .font(.system(size: 12))
+                        Text("Enable each permission below so hotkeys, dictation & Live Notes work cleanly.")
+                            .font(.system(size: 11.5))
                             .foregroundStyle(secondaryText)
                     }
 
@@ -158,90 +176,223 @@ private struct AccessibilityGuideView: View {
                 }
                 .padding(.top, 10)
 
-                // Visual macOS System Settings Guide Card
-                systemSettingsVisualCard
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // 1. Microphone Permission
+                permissionChecklistCard(
+                    stepNumber: "1",
+                    title: "Microphone Access",
+                    subtitle: "Required for Dictation, Notetaker (⌥N), and Mic + System Live Notes.",
+                    icon: "mic.fill",
+                    isGranted: localState.hasMic,
+                    isSkipped: false,
+                    actionLabel: "Grant Mic",
+                    onAction: {
+                        AudioRecorder.requestPermission { granted in
+                            DispatchQueue.main.async {
+                                localState.hasMic = granted
+                                if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                    },
+                    onSkip: nil
+                )
 
-                // Two concise numbered instructions
-                VStack(alignment: .leading, spacing: 7) {
-                    instructionRow(
-                        step: "1",
-                        text: "If an old WhiteDictate toggle looks ON but hotkeys don't work, select it and click \"−\" to remove it."
+                // 2. Accessibility Permission (+ Visual Guide when still needed)
+                VStack(alignment: .leading, spacing: 8) {
+                    permissionChecklistCard(
+                        stepNumber: "2",
+                        title: "Accessibility (Global Hotkeys & Auto-Paste)",
+                        subtitle: isAccessibilityGranted
+                            ? "Global shortcuts and auto-paste into apps are active."
+                            : "Required for global hotkeys & pasting text (re-enable once after updates).",
+                        icon: "accessibility",
+                        isGranted: isAccessibilityGranted,
+                        isSkipped: false,
+                        actionLabel: "Open Settings",
+                        onAction: {
+                            hotkeyManager.openSystemAccessibilitySettings()
+                        },
+                        onSkip: nil
                     )
-                    instructionRow(
-                        step: "2",
-                        text: "Click \"+\" to add /Applications/WhiteDictate.app, or toggle WhiteDictate ON."
-                    )
+
+                    if !isAccessibilityGranted {
+                        systemSettingsVisualCard(sectionPath: "Privacy & Security  ›  Accessibility")
+                            .transition(.opacity)
+                    }
                 }
 
-                // Live status pill
+                // 3. System & App Audio Permission (+ Visual Guide, Skippable)
+                VStack(alignment: .leading, spacing: 8) {
+                    permissionChecklistCard(
+                        stepNumber: "3",
+                        title: "System & App Audio (Live Notes)",
+                        subtitle: localState.hasScreenAudio
+                            ? "Screen & System Audio Recording enabled."
+                            : "Open Settings → click − if stale, + to add WhiteDictate, or toggle ON.",
+                        icon: "waveform.and.mic",
+                        isGranted: localState.hasScreenAudio,
+                        isSkipped: !localState.hasScreenAudio && settingsStore.settings.skippedSystemAudioPrompt,
+                        actionLabel: "Open Settings",
+                        onAction: {
+                            settingsStore.settings.skippedSystemAudioPrompt = false
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        },
+                        onSkip: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                settingsStore.settings.skippedSystemAudioPrompt = true
+                                checkAllCompleteAndAutoClose()
+                            }
+                        }
+                    )
+
+                    if !localState.hasScreenAudio && !settingsStore.settings.skippedSystemAudioPrompt {
+                        systemSettingsVisualCard(sectionPath: "Privacy & Security  ›  Screen & System Audio Recording")
+                            .transition(.opacity)
+                    }
+                }
+                    }
+                }
+
+                // Live completion bar
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(hotkeyManager.isAccessibilityTrusted ? Color.green : Color.orange)
+                        .fill(allRequiredDone ? Color.green : Color.orange)
                         .frame(width: 8, height: 8)
-                    Text(hotkeyManager.isAccessibilityTrusted
-                         ? "Accessibility Enabled! Closing…"
-                         : "Waiting for Accessibility permission…")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(hotkeyManager.isAccessibilityTrusted ? .green : primaryText)
+                    Text(allRequiredDone
+                         ? "All permissions complete! Closing…"
+                         : "\(completedCount) of 3 ready — updates live automatically as you enable each toggle.")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(allRequiredDone ? .green : primaryText)
                     Spacer()
+
+                    Button(allRequiredDone ? "Done" : "Dismiss") {
+                        onClose()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill((hotkeyManager.isAccessibilityTrusted ? Color.green : Color.orange).opacity(isDark ? 0.14 : 0.10))
+                        .fill((allRequiredDone ? Color.green : Color.orange).opacity(isDark ? 0.14 : 0.10))
                         .overlay(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder((hotkeyManager.isAccessibilityTrusted ? Color.green : Color.orange).opacity(0.32), lineWidth: 1)
+                                .strokeBorder((allRequiredDone ? Color.green : Color.orange).opacity(0.32), lineWidth: 1)
                         )
                 )
-
-                // Primary action button only
-                HStack {
-                    Spacer()
-
-                    Button {
-                        hotkeyManager.openSystemAccessibilitySettings()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("Open Accessibility Settings")
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 10.5, weight: .semibold))
-                        }
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isDark ? Color.black : Color.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isDark ? Color.white : Color(white: 0.10))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.defaultAction)
-
-                    Spacer()
-                }
             }
             .padding(20)
         }
-        .frame(width: 520)
+        .frame(width: 510)
         .preferredColorScheme(isDark ? .dark : .light)
         .onAppear {
-            hotkeyManager.refreshTrustStatus()
-            scheduleCloseIfTrusted()
+            refreshAllStatuses()
+            checkAllCompleteAndAutoClose()
         }
-        .onChange(of: hotkeyManager.isAccessibilityTrusted) { _, trusted in
-            if trusted {
-                scheduleCloseIfTrusted()
-            }
+        .onChange(of: hotkeyManager.isAccessibilityTrusted) { _, _ in
+            checkAllCompleteAndAutoClose()
         }
         .onReceive(Timer.publish(every: 0.6, on: .main, in: .common).autoconnect()) { _ in
-            hotkeyManager.refreshTrustStatus()
+            refreshAllStatuses()
+            checkAllCompleteAndAutoClose()
         }
     }
 
-    private var systemSettingsVisualCard: some View {
+    private func permissionChecklistCard(
+        stepNumber: String,
+        title: String,
+        subtitle: String,
+        icon: String,
+        isGranted: Bool,
+        isSkipped: Bool,
+        actionLabel: String,
+        onAction: @escaping () -> Void,
+        onSkip: (() -> Void)?
+    ) -> some View {
+        let done = isGranted || isSkipped
+        return HStack(spacing: 11) {
+            ZStack {
+                Circle()
+                    .fill(isGranted ? Color.green.opacity(0.20) : (isSkipped ? Color.gray.opacity(0.20) : Color.orange.opacity(0.18)))
+                    .frame(width: 30, height: 30)
+                if isGranted {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.green)
+                } else if isSkipped {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(secondaryText)
+                } else {
+                    Text(stepNumber)
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            if isGranted {
+                Label("Granted", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.green)
+            } else {
+                HStack(spacing: 6) {
+                    if let onSkip, !isSkipped {
+                        Button("Skip") {
+                            onSkip()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else if isSkipped {
+                        Text("Skipped")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(secondaryText)
+                    }
+
+                    Button {
+                        onAction()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(actionLabel)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.orange)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isGranted ? Color.green.opacity(isDark ? 0.12 : 0.08) : cardFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(isGranted ? Color.green.opacity(0.45) : (done ? cardBorder : Color.orange.opacity(0.35)), lineWidth: 1)
+                )
+        )
+    }
+
+    private func systemSettingsVisualCard(sectionPath: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // Mock macOS System Settings window header
             HStack(spacing: 6) {
@@ -249,7 +400,7 @@ private struct AccessibilityGuideView: View {
                 Circle().fill(Color.white.opacity(isDark ? 0.20 : 0.25)).frame(width: 7, height: 7)
                 Circle().fill(Color.white.opacity(isDark ? 0.20 : 0.25)).frame(width: 7, height: 7)
                 Spacer()
-                Text("Privacy & Security  ›  Accessibility")
+                Text(sectionPath)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(secondaryText)
                 Spacer()
@@ -394,8 +545,20 @@ private struct AccessibilityGuideView: View {
         }
     }
 
-    private func scheduleCloseIfTrusted() {
-        guard hotkeyManager.isAccessibilityTrusted, !localState.didAutoCloseScheduled else { return }
+    private func refreshAllStatuses() {
+        hotkeyManager.refreshTrustStatus()
+        let mic = AudioRecorder.hasPermission()
+        if mic != localState.hasMic {
+            localState.hasMic = mic
+        }
+        let sys = SystemAudioRecorder.hasScreenAudioPermission()
+        if sys != localState.hasScreenAudio {
+            localState.hasScreenAudio = sys
+        }
+    }
+
+    private func checkAllCompleteAndAutoClose() {
+        guard allRequiredDone, !localState.didAutoCloseScheduled else { return }
         localState.didAutoCloseScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
             onClose()

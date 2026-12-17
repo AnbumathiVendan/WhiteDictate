@@ -1,13 +1,13 @@
 {
-  "tag_name": "v2.1.1",
-  "version": "2.1.1",
-  "name": "WhiteDictate v2.1.1",
-  "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.1.1",
-  "dmg_name": "WhiteDictate-2.1.1-macOS-arm64.dmg",
-  "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.1/WhiteDictate-2.1.1-macOS-arm64.dmg",
-  "dmg_size": 9117622,
-  "zip_name": "WhiteDictate-2.1.1-macOS-arm64.zip",
-  "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.1.1/WhiteDictate-2.1.1-macOS-arm64.zip",
-  "zip_size": 7764157,
-  "body": "### What's New in WhiteDictate v2.1.1\n\n- **Home 3\u00d72 Quick Actions**: Added **Start Dictation** and **Start Audio Transcript (System / App Audio)** directly on the Home dashboard in a 3-per-row grid.\n- **Instant Audio Transcriber App List**: Fixed a macOS ScreenCaptureKit timing bug where open apps didn't appear on the very first click\u2014now every running app loads immediately in the source picker.\n- **Restore Closed Mini Windows Anywhere**: Added **Live Window** / **Show Live Window** controls across the Menu Bar popover, macOS Menu Bar (`Meetings & Audio`), **Home**, **Meetings**, and **Transcriptions** so closing the floating Meeting or Audio Transcriber mini window never strands an active session.\n- **v2.1.0 Highlights Included**: Redesigned Workspace Home, Meeting Recorder & System Audio Transcriber, Local Speaker Separation (**Sortformer v2.1**), Folders & Renamed People, Synced Playback & `0.25\u00d7\u20133.0\u00d7` Speed (`.m4a` packet-duration fix), Multi-Format Exports (`.srt`, `.vtt`, `.docx`, `.pdf`, `.md`, `.html`, `.json`), Batch File Queue & Watch Folder, History Click-to-Highlight, Delete Confirmations, Back/Forward History Arrows, Full-Setup `.json` Backup, and Colorful 7-Step Welcome Guide."
+  "tag_name": "v2.2.0",
+  "version": "2.2.0",
+  "name": "WhiteDictate v2.2.0",
+  "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.2.0",
+  "dmg_name": "WhiteDictate-2.2.0-macOS-arm64.dmg",
+  "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.2.0/WhiteDictate-2.2.0-macOS-arm64.dmg",
+  "dmg_size": 9205160,
+  "zip_name": "WhiteDictate-2.2.0-macOS-arm64.zip",
+  "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.2.0/WhiteDictate-2.2.0-macOS-arm64.zip",
+  "zip_size": 7830429,
+  "body": "### What's New in WhiteDictate v2.2.0\n\n- **Unified Live Notes Tab**: Merged Meetings & System Audio Transcriber into **Live Notes** with independent Mic & System Audio checkboxes, running-app source dropdown with real app icons, continuous background transcription even when unfocused, a compact **LIVE** window, and auto-opening the finished recording in the Transcript Reader.\n- **Separated Tabs & Synced History**: Clean separation across **Dictations**, **Transcriptions**, **Notetaker**, and **Live Notes**, bidirectional deletion between History and source tabs, clean History titles, and multi-select delete in Notetaker.\n- **Exact Word-Level Audio Sync & Click-to-Seek**: Uses native Parakeet word timestamps, natural sentence/pause segmentation, and precise `AVPlayer` timing so word highlighting stays locked across long recordings and clicking any word seeks straight to that moment.\n- **Audio, Browser Paste & UI Polish**: `AVCaptureSession` mic capture fix, adaptive noise-floor waveforms, reliable pasting in browsers like YouTube search, a unified top-left Permissions Checklist with visual guidance, dark-mode contrast fixes, and a clean monochrome Welcome walkthrough with colored logos and buttons."
 }

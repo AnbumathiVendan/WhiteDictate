@@ -153,8 +153,7 @@ final class HotkeyManager: ObservableObject {
     }
 
     func openSystemAccessibilitySettings() {
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(opts)
+        let trusted = AXIsProcessTrusted()
         if !trusted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }

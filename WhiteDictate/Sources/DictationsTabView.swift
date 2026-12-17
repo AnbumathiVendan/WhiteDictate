@@ -53,7 +53,7 @@ struct DictationsTabView: View {
                     Text("Dictations")
                         .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(palette.primaryText)
-                    Text("Quick voice dictations separated from Meetings, File Transcriptions, and Notes.")
+                    Text("Quick voice dictations separated from Live Notes, File Transcriptions, and Notetaker.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(palette.secondaryText)
                 }

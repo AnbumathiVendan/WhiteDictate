@@ -19,6 +19,7 @@ final class NotetakerManager: ObservableObject {
 
     private let settingsStore: SettingsStore
     weak var documentStore: TranscriptDocumentStore?
+    var onCascadeDeleteHistoryForNote: ((MarkdownNoteItem) -> Void)?
 
     init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
@@ -107,7 +108,7 @@ final class NotetakerManager: ObservableObject {
     }
 
     @discardableResult
-    func saveNote(title: String, markdown: String, date: Date = Date(), recordDocument: Bool = true) -> MarkdownNoteItem? {
+    func saveNote(title: String, markdown: String, date: Date = Date(), recordDocument: Bool = false) -> MarkdownNoteItem? {
         guard let folder = ensureFolderSelected(forcePrompt: false) else { return nil }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -130,21 +131,7 @@ final class NotetakerManager: ObservableObject {
             reloadNotes()
             let saved = notes.first(where: { $0.url == fileURL })
             lastSavedNote = saved
-            if recordDocument, let docStore = documentStore {
-                let cleanTitle = saved?.title ?? (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Voice Memo" : title)
-                let cleanBody = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-                let doc = TranscriptDocument(
-                    createdAt: date,
-                    title: cleanTitle,
-                    category: .voiceMemo,
-                    appOrSourceName: fileURL.lastPathComponent,
-                    durationMs: 1000,
-                    languageCode: settingsStore.settings.dictationLanguageCode,
-                    segments: cleanBody.isEmpty ? [] : [TranscriptSegmentItem(t0Ms: 0, t1Ms: 1000, speakerID: 0, text: cleanBody)],
-                    summaryMarkdown: nil
-                )
-                docStore.saveDocument(doc)
-            }
+            _ = recordDocument
             return saved
         } catch {
             print("[WhiteDictate] Failed to save Markdown note: \(error.localizedDescription)")
@@ -164,11 +151,56 @@ final class NotetakerManager: ObservableObject {
         }
     }
 
-    func deleteNote(_ note: MarkdownNoteItem) {
+    func deleteNote(_ note: MarkdownNoteItem, cascadeHistory: Bool = true) {
         try? FileManager.default.removeItem(at: note.url)
         if lastSavedNote?.id == note.id {
             lastSavedNote = nil
         }
+        reloadNotes()
+        if cascadeHistory {
+            onCascadeDeleteHistoryForNote?(note)
+        }
+    }
+
+    func deleteNotesMatching(entries: [TranscriptionEntry]) {
+        guard !entries.isEmpty else { return }
+        reloadNotes()
+        var deletedAny = false
+        for entry in entries where entry.sourceKind == .notetaker {
+            let targetFilename = entry.noteFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let entryTrimmed = entry.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matched: MarkdownNoteItem? = {
+                if let fname = targetFilename, !fname.isEmpty,
+                   let exactFile = notes.first(where: { $0.filename == fname }) {
+                    return exactFile
+                }
+                if !entryTrimmed.isEmpty,
+                   let exactBody = notes.first(where: { $0.markdownContent.trimmingCharacters(in: .whitespacesAndNewlines) == entryTrimmed }) {
+                    return exactBody
+                }
+                return notes.min(by: {
+                    abs($0.modifiedAt.timeIntervalSince(entry.timestamp)) < abs($1.modifiedAt.timeIntervalSince(entry.timestamp))
+                }).flatMap { abs($0.modifiedAt.timeIntervalSince(entry.timestamp)) < 120 ? $0 : nil }
+            }()
+            if let note = matched {
+                try? FileManager.default.removeItem(at: note.url)
+                if lastSavedNote?.id == note.id {
+                    lastSavedNote = nil
+                }
+                deletedAny = true
+            }
+        }
+        if deletedAny {
+            reloadNotes()
+        }
+    }
+
+    func deleteAllNotesWithoutCascade() {
+        reloadNotes()
+        for note in notes {
+            try? FileManager.default.removeItem(at: note.url)
+        }
+        lastSavedNote = nil
         reloadNotes()
     }
 

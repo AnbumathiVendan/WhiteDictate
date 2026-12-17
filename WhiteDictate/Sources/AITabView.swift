@@ -776,6 +776,7 @@ struct AITabView: View {
                             }
                             Text(localState.isTesting ? "Testing…" : "Test AI Polish")
                         }
+                        .foregroundStyle(accentFg)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentBlue)

@@ -13,8 +13,7 @@ enum HistorySourceKind: String, CaseIterable, Codable {
         case .dictation: return "Dictation"
         case .notetaker: return "Notetaker"
         case .file: return "Transcription"
-        case .audioCapture: return "Audio Capture"
-        case .meeting: return "Meeting"
+        case .audioCapture, .meeting: return "Live Notes"
         }
     }
 
@@ -23,8 +22,7 @@ enum HistorySourceKind: String, CaseIterable, Codable {
         case .dictation: return "mic.fill"
         case .notetaker: return "note.text"
         case .file: return "doc.text.fill"
-        case .audioCapture: return "waveform.badge.mic"
-        case .meeting: return "video.fill"
+        case .audioCapture, .meeting: return "waveform.and.mic"
         }
     }
 }
@@ -39,6 +37,7 @@ struct TranscriptionEntry: Identifiable, Hashable {
     let sourceKind: HistorySourceKind
     let documentID: UUID?
     let folderID: UUID?
+    let noteFilename: String?
 
     init(
         id: Int64,
@@ -49,7 +48,8 @@ struct TranscriptionEntry: Identifiable, Hashable {
         finalText: String,
         sourceKind: HistorySourceKind = .dictation,
         documentID: UUID? = nil,
-        folderID: UUID? = nil
+        folderID: UUID? = nil,
+        noteFilename: String? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -60,6 +60,7 @@ struct TranscriptionEntry: Identifiable, Hashable {
         self.sourceKind = sourceKind
         self.documentID = documentID
         self.folderID = folderID
+        self.noteFilename = noteFilename
     }
 }
 
@@ -118,6 +119,9 @@ final class HistoryStore: ObservableObject {
     private let dbURL: URL
     private let queue = DispatchQueue(label: "com.anbu.whitedictate.history")
     private var db: OpaquePointer?
+    var onCascadeDeleteDocumentIDs: ((Set<UUID>) -> Void)?
+    var onCascadeDeleteNotetakerEntries: (([TranscriptionEntry]) -> Void)?
+    var onCascadeClearAllDocumentsAndNotes: (() -> Void)?
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -154,19 +158,21 @@ final class HistoryStore: ObservableObject {
             final_text TEXT NOT NULL,
             source_kind TEXT NOT NULL DEFAULT 'dictation',
             document_id TEXT,
-            folder_id TEXT
+            folder_id TEXT,
+            note_filename TEXT
         );
         """
         sqlite3_exec(db, sql, nil, nil, nil)
         sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'dictation';", nil, nil, nil)
         sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN document_id TEXT;", nil, nil, nil)
         sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN folder_id TEXT;", nil, nil, nil)
+        sqlite3_exec(db, "ALTER TABLE transcriptions ADD COLUMN note_filename TEXT;", nil, nil, nil)
     }
 
     func reload(limit: Int = 250) {
         queue.async { [weak self] in
             guard let self, let db = self.db else { return }
-            let query = "SELECT id, timestamp, file_name, duration_ms, raw_text, final_text, source_kind, document_id, folder_id FROM transcriptions ORDER BY timestamp DESC LIMIT ?;"
+            let query = "SELECT id, timestamp, file_name, duration_ms, raw_text, final_text, source_kind, document_id, folder_id, note_filename FROM transcriptions ORDER BY timestamp DESC LIMIT ?;"
             var stmt: OpaquePointer?
             var list: [TranscriptionEntry] = []
 
@@ -192,6 +198,7 @@ final class HistoryStore: ObservableObject {
                     }
                     let docUUID = sqlite3_column_text(stmt, 7).flatMap { UUID(uuidString: String(cString: $0)) }
                     let folderUUID = sqlite3_column_text(stmt, 8).flatMap { UUID(uuidString: String(cString: $0)) }
+                    let noteFile = sqlite3_column_text(stmt, 9).map { String(cString: $0) }
                     list.append(TranscriptionEntry(
                         id: id,
                         timestamp: Date(timeIntervalSince1970: ts),
@@ -201,7 +208,8 @@ final class HistoryStore: ObservableObject {
                         finalText: fin,
                         sourceKind: kind,
                         documentID: docUUID,
-                        folderID: folderUUID
+                        folderID: folderUUID,
+                        noteFilename: noteFile
                     ))
                 }
             }
@@ -254,6 +262,7 @@ final class HistoryStore: ObservableObject {
         sourceKind: HistorySourceKind = .dictation,
         documentID: UUID? = nil,
         folderID: UUID? = nil,
+        noteFilename: String? = nil,
         maxEntries: Int? = nil
     ) {
         queue.async { [weak self] in
@@ -270,7 +279,7 @@ final class HistoryStore: ObservableObject {
                 }
             }
 
-            let insert = "INSERT INTO transcriptions (timestamp, file_name, duration_ms, raw_text, final_text, source_kind, document_id, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?);"
+            let insert = "INSERT INTO transcriptions (timestamp, file_name, duration_ms, raw_text, final_text, source_kind, document_id, folder_id, note_filename) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(db, insert, -1, &stmt, nil) == SQLITE_OK {
                 let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -294,6 +303,11 @@ final class HistoryStore: ObservableObject {
                 } else {
                     sqlite3_bind_null(stmt, 8)
                 }
+                if let noteFilename {
+                    sqlite3_bind_text(stmt, 9, noteFilename, -1, transient)
+                } else {
+                    sqlite3_bind_null(stmt, 9)
+                }
                 sqlite3_step(stmt)
             }
             sqlite3_finalize(stmt)
@@ -313,7 +327,7 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func clearAll() {
+    func clearAll(cascade: Bool = true) {
         queue.async { [weak self] in
             guard let self, let db = self.db else { return }
             if let files = try? FileManager.default.contentsOfDirectory(at: self.recordingsDir, includingPropertiesForKeys: nil) {
@@ -323,6 +337,11 @@ final class HistoryStore: ObservableObject {
             }
             sqlite3_exec(db, "DELETE FROM transcriptions;", nil, nil, nil)
             self.reload()
+            if cascade {
+                DispatchQueue.main.async {
+                    self.onCascadeClearAllDocumentsAndNotes?()
+                }
+            }
         }
     }
 
@@ -370,25 +389,16 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func deleteEntry(_ entry: TranscriptionEntry) {
-        queue.async { [weak self] in
-            guard let self, let db = self.db else { return }
-            if let fileName = entry.fileName {
-                try? FileManager.default.removeItem(at: self.recordingsDir.appendingPathComponent(fileName))
-            }
-            let del = "DELETE FROM transcriptions WHERE id = ?;"
-            var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, del, -1, &stmt, nil) == SQLITE_OK {
-                sqlite3_bind_int64(stmt, 1, entry.id)
-                sqlite3_step(stmt)
-            }
-            sqlite3_finalize(stmt)
-            self.reload()
-        }
+    func deleteEntry(_ entry: TranscriptionEntry, cascade: Bool = true) {
+        deleteEntries(ids: [entry.id], cascade: cascade)
     }
 
-    func deleteEntries(ids: Set<Int64>) {
+    func deleteEntries(ids: Set<Int64>, cascade: Bool = true) {
         guard !ids.isEmpty else { return }
+        let matchedEntries = entries.filter { ids.contains($0.id) }
+        let docIDs = Set(matchedEntries.compactMap(\.documentID))
+        let noteEntries = matchedEntries.filter { $0.sourceKind == .notetaker }
+
         queue.async { [weak self] in
             guard let self, let db = self.db else { return }
             for targetID in ids {
@@ -409,6 +419,83 @@ final class HistoryStore: ObservableObject {
                 }
                 sqlite3_finalize(dStmt)
             }
+            self.reload()
+            if cascade {
+                DispatchQueue.main.async {
+                    if !docIDs.isEmpty {
+                        self.onCascadeDeleteDocumentIDs?(docIDs)
+                    }
+                    if !noteEntries.isEmpty {
+                        self.onCascadeDeleteNotetakerEntries?(noteEntries)
+                    }
+                }
+            }
+        }
+    }
+
+    func deleteEntriesForDocuments(documentIDs: Set<UUID>) {
+        guard !documentIDs.isEmpty else { return }
+        let matchingIDs = Set(entries.filter {
+            if let did = $0.documentID { return documentIDs.contains(did) }
+            return false
+        }.map(\.id))
+        if !matchingIDs.isEmpty {
+            deleteEntries(ids: matchingIDs, cascade: false)
+        }
+        // Also delete directly in SQLite in case entries list hasn't reloaded yet
+        let uuidStrings = documentIDs.map(\.uuidString)
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            for uuidStr in uuidStrings {
+                var qStmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "SELECT file_name FROM transcriptions WHERE document_id = ?;", -1, &qStmt, nil) == SQLITE_OK {
+                    sqlite3_bind_text(qStmt, 1, uuidStr, -1, transient)
+                    while sqlite3_step(qStmt) == SQLITE_ROW {
+                        if let ptr = sqlite3_column_text(qStmt, 0) {
+                            let name = String(cString: ptr)
+                            try? FileManager.default.removeItem(at: self.recordingsDir.appendingPathComponent(name))
+                        }
+                    }
+                }
+                sqlite3_finalize(qStmt)
+
+                var dStmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "DELETE FROM transcriptions WHERE document_id = ?;", -1, &dStmt, nil) == SQLITE_OK {
+                    sqlite3_bind_text(dStmt, 1, uuidStr, -1, transient)
+                    sqlite3_step(dStmt)
+                }
+                sqlite3_finalize(dStmt)
+            }
+            self.reload()
+        }
+    }
+
+    func deleteEntryForNote(filename: String, markdown: String, modifiedAt: Date) {
+        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = entries.filter { entry in
+            guard entry.sourceKind == .notetaker else { return false }
+            if let fn = entry.noteFilename, fn == filename { return true }
+            if !trimmed.isEmpty && entry.finalText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed { return true }
+            return abs(entry.timestamp.timeIntervalSince(modifiedAt)) < 90
+        }
+        if !matching.isEmpty {
+            deleteEntries(ids: Set(matching.map(\.id)), cascade: false)
+        }
+    }
+
+    func updateFinalTextForDocument(documentID: UUID, finalText: String) {
+        queue.async { [weak self] in
+            guard let self, let db = self.db else { return }
+            let upd = "UPDATE transcriptions SET final_text = ? WHERE document_id = ?;"
+            var stmt: OpaquePointer?
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            if sqlite3_prepare_v2(db, upd, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, finalText, -1, transient)
+                sqlite3_bind_text(stmt, 2, documentID.uuidString, -1, transient)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
             self.reload()
         }
     }

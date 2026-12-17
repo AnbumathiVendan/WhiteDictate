@@ -130,7 +130,8 @@ enum MeetingSessionState: Equatable {
 final class MeetingCoordinator: ObservableObject {
     @Published private(set) var state: MeetingSessionState = .idle
     @Published private(set) var sessionMode: CaptureSessionMode = .meeting
-    @Published private(set) var activeAppName: String = "Meeting"
+    @Published private(set) var sessionIncludesMicrophone: Bool = true
+    @Published private(set) var activeAppName: String = "Live Note"
     @Published private(set) var elapsedSeconds: Int = 0
     @Published private(set) var isSystemAudioActive: Bool = false
     @Published private(set) var systemAudioWarning: String?
@@ -156,14 +157,16 @@ final class MeetingCoordinator: ObservableObject {
     private let inferenceQueue = DispatchQueue(label: "com.anbu.whitedictate.meeting.inference", qos: .userInitiated)
     private let engineBox = MeetingEngineBox()
 
-    private var chunkTimer: Timer?
-    private var elapsedTimer: Timer?
+    private var chunkTimer: DispatchSourceTimer?
+    private var elapsedTimer: DispatchSourceTimer?
+    private var backgroundActivityToken: NSObjectProtocol?
     private var lastNameInferAt: Date = .distantPast
     private var manuallyRenamedSpeakers: Set<Int32> = []
     private var allRecordedSamples: [Float] = []
 
     var onOpenPanelRequested: (() -> Void)?
     var onClosePanelRequested: (() -> Void)?
+    var onOpenCompletedDocumentRequested: ((TranscriptDocument) -> Void)?
 
     init(
         settingsStore: SettingsStore,
@@ -219,15 +222,45 @@ final class MeetingCoordinator: ObservableObject {
     }
 
     func startMeeting(appName: String = "Meeting") {
-        startCaptureSession(mode: .meeting, appName: appName, targetApplicationBundleID: nil)
+        let captureSys = settingsStore.settings.meetingCaptureSystemAudio
+        startLiveNote(
+            includeMicrophone: true,
+            includeSystemAudio: captureSys,
+            sourceLabel: appName,
+            targetApplicationBundleID: nil
+        )
     }
 
     func startAudioTranscriber(sourceLabel: String = "System Audio", targetApplicationBundleID: String? = nil) {
-        startCaptureSession(mode: .audioTranscriber, appName: sourceLabel, targetApplicationBundleID: targetApplicationBundleID)
+        startLiveNote(
+            includeMicrophone: false,
+            includeSystemAudio: true,
+            sourceLabel: sourceLabel,
+            targetApplicationBundleID: targetApplicationBundleID
+        )
+    }
+
+    func startLiveNote(
+        includeMicrophone: Bool,
+        includeSystemAudio: Bool,
+        sourceLabel: String = "Live Note",
+        targetApplicationBundleID: String? = nil
+    ) {
+        let mode: CaptureSessionMode = includeMicrophone ? .meeting : .audioTranscriber
+        let effectiveSys = (!includeMicrophone && !includeSystemAudio) ? true : includeSystemAudio
+        startCaptureSession(
+            mode: mode,
+            includeMicrophone: includeMicrophone,
+            includeSystemAudio: effectiveSys,
+            appName: sourceLabel,
+            targetApplicationBundleID: targetApplicationBundleID
+        )
     }
 
     private func startCaptureSession(
         mode: CaptureSessionMode,
+        includeMicrophone needsMic: Bool,
+        includeSystemAudio captureSys: Bool,
         appName: String,
         targetApplicationBundleID: String?
     ) {
@@ -239,25 +272,31 @@ final class MeetingCoordinator: ObservableObject {
             return
         }
 
-        let needsMic = (mode == .meeting)
         if needsMic && !AudioRecorder.hasPermission() {
             AudioRecorder.requestPermission { [weak self] granted in
                 if granted {
-                    self?.startCaptureSession(mode: mode, appName: appName, targetApplicationBundleID: targetApplicationBundleID)
+                    self?.startCaptureSession(
+                        mode: mode,
+                        includeMicrophone: needsMic,
+                        includeSystemAudio: captureSys,
+                        appName: appName,
+                        targetApplicationBundleID: targetApplicationBundleID
+                    )
                 } else {
-                    self?.statusBanner = "Microphone permission required for meeting recording."
+                    self?.statusBanner = "Microphone permission required for Mic + System Audio Live Notes."
                     self?.onOpenPanelRequested?()
                 }
             }
             return
         }
 
-        let captureSys = (mode == .audioTranscriber) ? true : s.meetingCaptureSystemAudio
         if captureSys && !SystemAudioRecorder.hasScreenAudioPermission() {
-            _ = SystemAudioRecorder.requestScreenAudioPermission()
+            systemAudioWarning = "Enable Screen & System Audio Recording in System Settings for remote audio."
         }
 
         sessionMode = mode
+        sessionIncludesMicrophone = needsMic
+        lastSavedDocumentID = nil
         detectedPromptApp = nil
         activeAppName = appName
         elapsedSeconds = 0
@@ -324,31 +363,50 @@ final class MeetingCoordinator: ObservableObject {
             return
         }
 
-        elapsedTimer?.invalidate()
-        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.state == .recording else { return }
-                self.elapsedSeconds += 1
-            }
-        }
+        stopTimersAndActivity()
+        backgroundActivityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "WhiteDictate Live Note audio capture and transcription"
+        )
 
-        chunkTimer?.invalidate()
-        chunkTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.processPendingAudioChunk()
-            }
+        let eTimer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue.main)
+        eTimer.schedule(deadline: .now() + 1.0, repeating: 1.0, leeway: .milliseconds(50))
+        eTimer.setEventHandler { [weak self] in
+            guard let self, self.state == .recording else { return }
+            self.elapsedSeconds += 1
+        }
+        eTimer.resume()
+        elapsedTimer = eTimer
+
+        let cTimer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue.main)
+        cTimer.schedule(deadline: .now() + 4.0, repeating: 4.0, leeway: .milliseconds(100))
+        cTimer.setEventHandler { [weak self] in
+            self?.processPendingAudioChunk()
+        }
+        cTimer.resume()
+        chunkTimer = cTimer
+    }
+
+    private func stopTimersAndActivity() {
+        elapsedTimer?.cancel()
+        elapsedTimer = nil
+        chunkTimer?.cancel()
+        chunkTimer = nil
+        if let token = backgroundActivityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            backgroundActivityToken = nil
         }
     }
 
     func stopAndSummarize() {
         guard state == .recording else { return }
-        elapsedTimer?.invalidate()
+        elapsedTimer?.cancel()
         elapsedTimer = nil
-        chunkTimer?.invalidate()
+        chunkTimer?.cancel()
         chunkTimer = nil
 
         state = .summarizing
-        statusBanner = "Finalizing transcript, speakers & summary…"
+        statusBanner = "Finalizing transcript & speakers…"
         isCollapsedToPill = false
 
         let fullSamples = recorder.stopAndCollect()
@@ -362,7 +420,6 @@ final class MeetingCoordinator: ObservableObject {
         let settings = settingsStore.settings
         let appName = activeAppName
         let durationSecs = max(elapsedSeconds, fullSamples.count / 16000)
-        let currentQAs = qaItems.map { ($0.question, $0.answer) }
         let includeDiarization = settings.meetingEnableDiarization
         let diarizerPath = modelManager.diarizerPathIfInstalled
 
@@ -429,45 +486,15 @@ final class MeetingCoordinator: ObservableObject {
                     )
                 }
 
-                // Infer spoken speaker names where user hasn't renamed manually
-                if self.settingsStore.settings.aiProvider != .off {
-                    let previewText = self.buildFormattedTranscript(includeTimestamps: true)
-                    let inferred = await self.runAIInferNames(transcript: previewText)
-                    for (spkID, name) in inferred where !self.manuallyRenamedSpeakers.contains(spkID) {
-                        self.speakerNames[spkID] = name
-                    }
-                }
-
                 let includeTS = self.settingsStore.settings.meetingIncludeTimestamps
                 let transcriptBlock = self.buildFormattedTranscript(includeTimestamps: includeTS)
-                let speakersList = self.distinctSpeakerIDs.map { self.speakerDisplayName(for: $0) }
-
-                let (title, summaryBody) = await self.runAISummarizeMeeting(
-                    transcript: transcriptBlock,
-                    appName: appName,
-                    durationSeconds: durationSecs,
-                    speakers: speakersList,
-                    qaHistory: currentQAs
-                )
-
-                let fullDoc = self.composeMeetingMarkdownDocument(
-                    title: title,
-                    appName: appName,
-                    durationSeconds: durationSecs,
-                    speakers: speakersList,
-                    summaryBody: summaryBody,
-                    transcriptBody: transcriptBlock
-                )
-
-                self.reviewTitle = title
-                self.reviewMarkdown = fullDoc
-                self.statusBanner = nil
-                self.state = .reviewing
+                let cleanTitle = "\(appName) — \(Date().formatted(date: .abbreviated, time: .shortened))"
 
                 let modeSnapshot = self.sessionMode
-                let docCategory: TranscriptCategory = (modeSnapshot == .audioTranscriber) ? .lecture : .meeting
+                let docCategory: TranscriptCategory = .liveNote
                 let historyKind: HistorySourceKind = (modeSnapshot == .audioTranscriber) ? .audioCapture : .meeting
                 var createdDocID: UUID?
+                var savedDocumentForOpen: TranscriptDocument?
 
                 if let docStore = self.documentStore, !transcriptBlock.isEmpty || !fullSamples.isEmpty {
                     let docID = UUID()
@@ -491,7 +518,7 @@ final class MeetingCoordinator: ObservableObject {
                     }
                     let doc = TranscriptDocument(
                         id: docID,
-                        title: title,
+                        title: cleanTitle,
                         category: docCategory,
                         appOrSourceName: appName,
                         mediaFilePath: audioPath,
@@ -499,11 +526,11 @@ final class MeetingCoordinator: ObservableObject {
                         languageCode: settings.dictationLanguageCode,
                         segments: self.segments,
                         speakerNames: self.speakerNames,
-                        summaryMarkdown: summaryBody,
+                        summaryMarkdown: nil,
                         qaHistory: qaEntries
                     )
                     docStore.saveDocument(doc)
-                    self.lastSavedDocumentID = docID
+                    savedDocumentForOpen = doc
                 }
 
                 if !transcriptBlock.isEmpty {
@@ -512,24 +539,35 @@ final class MeetingCoordinator: ObservableObject {
                         samples: fullSamples,
                         durationMs: durationSecs * 1000,
                         rawText: rawFull,
-                        finalText: fullDoc,
+                        finalText: transcriptBlock,
                         saveAudio: settings.saveRecordings,
                         sourceKind: historyKind,
                         documentID: createdDocID,
                         maxEntries: nil
                     )
                 }
+
+                self.lastSavedDocumentID = nil
+                self.allRecordedSamples = []
+                self.statusBanner = nil
+                self.stopTimersAndActivity()
+                self.state = .idle
+                self.onClosePanelRequested?()
+                if let savedDocumentForOpen {
+                    self.onOpenCompletedDocumentRequested?(savedDocumentForOpen)
+                }
             }
         }
     }
 
     func discardMeeting() {
-        elapsedTimer?.invalidate()
-        elapsedTimer = nil
-        chunkTimer?.invalidate()
-        chunkTimer = nil
+        stopTimersAndActivity()
         recorder.stopAndDiscard()
         releaseNativeEnginesAsync()
+        if let docID = lastSavedDocumentID {
+            documentStore?.deleteDocument(id: docID, cascadeHistory: true)
+            lastSavedDocumentID = nil
+        }
         segments = []
         speakerNames = [:]
         qaItems = []
@@ -542,19 +580,59 @@ final class MeetingCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func saveReviewedNote() -> MarkdownNoteItem? {
-        let title = reviewTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let saved = notetakerManager.saveNote(
-            title: title.isEmpty ? "\(activeAppName) Meeting Notes" : title,
-            markdown: reviewMarkdown,
-            recordDocument: false
-        )
-        if saved != nil {
-            allRecordedSamples = []
-            state = .idle
-            onClosePanelRequested?()
+    func saveReviewedNote() -> Bool {
+        let trimmedTitle = reviewTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmedTitle.isEmpty ? "\(activeAppName) Live Note" : trimmedTitle
+        let docCategory: TranscriptCategory = (sessionMode == .audioTranscriber) ? .liveNote : .meeting
+
+        if let docID = lastSavedDocumentID,
+           let docStore = documentStore,
+           var existing = docStore.document(forID: docID) {
+            existing.title = resolvedTitle
+            existing.summaryMarkdown = reviewMarkdown
+            docStore.saveDocument(existing)
+            historyStore.updateFinalTextForDocument(documentID: docID, finalText: reviewMarkdown)
+        } else if let docStore = documentStore, !reviewMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let docID = UUID()
+            let doc = TranscriptDocument(
+                id: docID,
+                title: resolvedTitle,
+                category: docCategory,
+                appOrSourceName: activeAppName,
+                durationMs: max(1000, elapsedSeconds * 1000),
+                languageCode: settingsStore.settings.dictationLanguageCode,
+                segments: segments,
+                speakerNames: speakerNames,
+                summaryMarkdown: reviewMarkdown,
+                qaHistory: qaItems.map {
+                    DocumentQAEntry(
+                        id: $0.id,
+                        askedAt: $0.askedAt,
+                        elapsedSeconds: $0.elapsedSeconds,
+                        question: $0.question,
+                        answer: $0.answer
+                    )
+                }
+            )
+            docStore.saveDocument(doc)
+            historyStore.saveEntry(
+                samples: allRecordedSamples,
+                durationMs: max(1000, elapsedSeconds * 1000),
+                rawText: segments.map(\.text).joined(separator: " "),
+                finalText: reviewMarkdown,
+                saveAudio: settingsStore.settings.saveRecordings,
+                sourceKind: (sessionMode == .audioTranscriber) ? .audioCapture : .meeting,
+                documentID: docID,
+                maxEntries: nil
+            )
         }
-        return saved
+
+        lastSavedDocumentID = nil
+        allRecordedSamples = []
+        stopTimersAndActivity()
+        state = .idle
+        onClosePanelRequested?()
+        return true
     }
 
     func askQuestion(_ rawQuestion: String) {
@@ -752,12 +830,16 @@ final class MeetingCoordinator: ObservableObject {
                 customWords: settings.customWords
             )
             guard !cleaned.isEmpty else { continue }
+            let shiftedWords = TranscriptSegmentItem.extractShiftedWords(from: raw, offsetMs: offsetMs)
+            let t0 = offsetMs + max(0, raw.t0_ms)
+            let t1 = offsetMs + max(raw.t1_ms, raw.t0_ms + 120)
             items.append(
                 TranscriptSegmentItem(
-                    t0Ms: offsetMs + raw.t0_ms,
-                    t1Ms: offsetMs + max(raw.t1_ms, raw.t0_ms + 500),
+                    t0Ms: t0,
+                    t1Ms: t1,
                     speakerID: raw.speaker_id,
-                    text: cleaned
+                    text: cleaned,
+                    words: shiftedWords
                 )
             )
         }

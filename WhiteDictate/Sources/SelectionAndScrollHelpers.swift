@@ -227,106 +227,444 @@ struct FullWindowFileDropOverlay: View {
     }
 }
 
-/// Shared popover for starting System / App-Specific Audio Transcription cleanly on first click.
-struct AudioTranscriberSourcePopover: View {
-    let runningApps: [RunningAudioApp]
-    let isLoading: Bool
-    let accent: Color
-    let onSelectSystemAudio: () -> Void
-    let onSelectApp: (RunningAudioApp) -> Void
-    let onRefresh: () -> Void
+@MainActor
+final class LiveNotePopoverLocalState: ObservableObject {
+    @Published var includeMicrophone: Bool = true
+    @Published var includeSystemAudio: Bool = true
+    @Published var showMicList: Bool = false
+    @Published var showSourceOptions: Bool = false
+    @Published var captureSpecificApp: Bool = false
+    @Published var selectedApp: RunningAudioApp?
+    @Published var confirmingStart: Bool = false
+    @Published var runningApps: [RunningAudioApp] = SystemAudioRecorder.instantRunningApps()
+    @Published var inputDevices: [AudioInputDevice] = AudioDeviceHelper.listInputDevices()
+
+    func refreshDevicesAndApps() {
+        inputDevices = AudioDeviceHelper.listInputDevices()
+        runningApps = SystemAudioRecorder.instantRunningApps()
+    }
+}
+
+/// Renders an app's real macOS icon cleanly without blank/white fallback squares.
+struct RunningAppIconView: View {
+    let app: RunningAudioApp
+    var size: CGFloat = 18
 
     var body: some View {
-        let listHeight: CGFloat = runningApps.isEmpty
-            ? 56
-            : min(210, max(72, CGFloat(runningApps.count) * 34))
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Audio Transcriber (System Audio Only)")
-                .font(.system(size: 13, weight: .bold))
-            Text("Records computer audio only (no microphone) — ideal for YouTube lectures, podcasts, and videos.")
-                .font(.system(size: 11))
+        if let nsIcon = app.resolveAppIcon() {
+            Image(nsImage: nsIcon)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: max(3, size * 0.22), style: .continuous))
+        } else {
+            Image(systemName: "macwindow")
+                .font(.system(size: size * 0.65, weight: .medium))
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: size, height: size)
+        }
+    }
+}
 
-            Button(action: onSelectSystemAudio) {
-                HStack {
-                    Image(systemName: "speaker.wave.3.fill")
-                        .foregroundStyle(accent)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Entire System Audio")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text("Captures all audio playing on your Mac")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 11))
-                }
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .contentShape(Rectangle())
+/// Shared popover for starting a Live Note with independent Microphone & System Audio checkboxes,
+/// mic device selector, conditional Specific App picker with real app icons, and explicit start confirmation.
+struct LiveNoteSourcePopover: View {
+    let accent: Color
+    let accentFg: Color
+    let selectedMicUID: String?
+    let onSelectMic: (String?) -> Void
+    let onStartSession: (_ includeMicrophone: Bool, _ includeSystemAudio: Bool, _ sourceLabel: String, _ targetBundleID: String?) -> Void
+    @StateObject private var local = LiveNotePopoverLocalState()
+
+    private var selectedMicLabel: String {
+        if let uid = selectedMicUID,
+           let dev = local.inputDevices.first(where: { $0.uid == uid }) {
+            return dev.name
+        }
+        return "System Default Mic"
+    }
+
+    private var resolvedSourceLabel: String {
+        if local.includeSystemAudio {
+            if local.captureSpecificApp, let app = local.selectedApp {
+                return app.name
             }
-            .buttonStyle(.plain)
+            return local.includeMicrophone ? "Live Note" : "System Audio"
+        }
+        return "Mic Live Note"
+    }
 
-            Divider()
-
-            HStack {
-                Text("OR CAPTURE A SPECIFIC APP")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if isLoading {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Button(action: onRefresh) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Refresh open apps")
-                }
-            }
-
-            if runningApps.isEmpty {
-                Text(isLoading ? "Loading open apps…" : "No other open app windows detected yet.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+    private var confirmationSummary: String {
+        var parts: [String] = []
+        if local.includeMicrophone {
+            parts.append("Microphone (\(selectedMicLabel))")
+        }
+        if local.includeSystemAudio {
+            if local.captureSpecificApp, let app = local.selectedApp {
+                parts.append("\(app.name) audio only")
             } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(runningApps) { app in
-                            Button {
-                                onSelectApp(app)
-                            } label: {
-                                HStack {
-                                    Image(systemName: "app.fill")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(accent)
-                                    Text(app.name)
-                                        .font(.system(size: 12))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Image(systemName: "record.circle")
-                                        .font(.system(size: 11))
+                parts.append("Entire System Audio")
+            }
+        }
+        return parts.joined(separator: " + ")
+    }
+
+    var body: some View {
+        let listHeight: CGFloat = local.runningApps.isEmpty
+            ? 46
+            : min(190, max(64, CGFloat(local.runningApps.count) * 34))
+
+        VStack(alignment: .leading, spacing: 11) {
+            if local.confirmingStart {
+                confirmationView
+            } else {
+                Text("Start Live Note")
+                    .font(.system(size: 13.5, weight: .bold))
+
+                // 1. Microphone Checkbox + Device Selector
+                VStack(alignment: .leading, spacing: 7) {
+                    checkboxRow(
+                        title: "Microphone",
+                        subtitle: "Record your voice alongside audio",
+                        icon: "mic.fill",
+                        isOn: local.includeMicrophone
+                    ) {
+                        local.includeMicrophone.toggle()
+                    }
+
+                    if local.includeMicrophone {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Text("Mic Input")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    local.inputDevices = AudioDeviceHelper.listInputDevices()
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        local.showMicList.toggle()
+                                        if local.showMicList { local.showSourceOptions = false }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(selectedMicLabel)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                        Image(systemName: local.showMicList ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if local.showMicList {
+                                VStack(spacing: 3) {
+                                    inlinePickRow(title: "System Default Mic", isSelected: selectedMicUID == nil) {
+                                        onSelectMic(nil)
+                                        DispatchQueue.main.async { local.showMicList = false }
+                                    }
+                                    ForEach(local.inputDevices) { dev in
+                                        inlinePickRow(title: dev.name, isSelected: selectedMicUID == dev.uid) {
+                                            onSelectMic(dev.uid)
+                                            DispatchQueue.main.async { local.showMicList = false }
+                                        }
+                                    }
+                                }
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.045)))
+                            }
+                        }
+                        .padding(.leading, 26)
+                    }
+                }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
+
+                // 2. System Audio Checkbox + Inline Target Source Selector
+                VStack(alignment: .leading, spacing: 8) {
+                    checkboxRow(
+                        title: "System Audio",
+                        subtitle: "Record Mac audio (calls, YouTube, lectures)",
+                        icon: "speaker.wave.2.fill",
+                        isOn: local.includeSystemAudio
+                    ) {
+                        local.includeSystemAudio.toggle()
+                        if !local.includeSystemAudio {
+                            local.captureSpecificApp = false
+                            local.showSourceOptions = false
+                            local.selectedApp = nil
+                        }
+                    }
+
+                    if local.includeSystemAudio {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text("Source")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        local.showSourceOptions.toggle()
+                                        if local.showSourceOptions { local.showMicList = false }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(local.captureSpecificApp
+                                             ? (local.selectedApp?.name ?? "Specific App Audio…")
+                                             : "Entire System Audio")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                        Image(systemName: local.showSourceOptions ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if local.showSourceOptions {
+                                VStack(spacing: 3) {
+                                    inlinePickRow(title: "Entire System Audio", isSelected: !local.captureSpecificApp) {
+                                        DispatchQueue.main.async {
+                                            local.captureSpecificApp = false
+                                            local.selectedApp = nil
+                                            local.showSourceOptions = false
+                                        }
+                                    }
+                                    inlinePickRow(title: "Record Specific App Audio…", isSelected: local.captureSpecificApp) {
+                                        DispatchQueue.main.async {
+                                            local.refreshDevicesAndApps()
+                                            local.captureSpecificApp = true
+                                            local.showSourceOptions = false
+                                        }
+                                    }
+                                }
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.045)))
+                            }
+                        }
+                        .padding(.leading, 26)
+
+                        if local.captureSpecificApp {
+                            Divider()
+
+                            HStack {
+                                Text("SELECT RUNNING APP")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    local.refreshDevicesAndApps()
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(.secondary)
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .help("Refresh running apps")
                             }
-                            .buttonStyle(.plain)
+
+                            if local.runningApps.isEmpty {
+                                Text("No other foreground apps open.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, minHeight: 38, alignment: .center)
+                            } else {
+                                ScrollView {
+                                    VStack(spacing: 4) {
+                                        ForEach(local.runningApps) { app in
+                                            let isChosen = (local.selectedApp?.bundleIdentifier == app.bundleIdentifier)
+                                            Button {
+                                                local.selectedApp = app
+                                                withAnimation(.easeOut(duration: 0.14)) {
+                                                    local.confirmingStart = true
+                                                }
+                                            } label: {
+                                                HStack(spacing: 8) {
+                                                    RunningAppIconView(app: app, size: 18)
+                                                    Text(app.name)
+                                                        .font(.system(size: 12, weight: isChosen ? .semibold : .regular))
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    Image(systemName: isChosen ? "checkmark.circle.fill" : "chevron.right")
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundStyle(isChosen ? accent : .secondary)
+                                                }
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 5)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                        .fill(isChosen ? accent.opacity(0.14) : Color.primary.opacity(0.04))
+                                                )
+                                                .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                                .frame(height: listHeight)
+                            }
                         }
                     }
                 }
-                .frame(height: listHeight)
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
+
+                if !local.includeMicrophone && !local.includeSystemAudio {
+                    Text("Select Microphone, System Audio, or both to start.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                }
+
+                // Start CTA
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        local.confirmingStart = true
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "record.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Start Live Note")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(accentFg)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accent)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled((!local.includeMicrophone && !local.includeSystemAudio) || (local.includeSystemAudio && local.captureSpecificApp && local.selectedApp == nil))
+                .opacity(((!local.includeMicrophone && !local.includeSystemAudio) || (local.includeSystemAudio && local.captureSpecificApp && local.selectedApp == nil)) ? 0.45 : 1)
             }
         }
         .padding(14)
-        .frame(width: 310)
+        .frame(width: 344)
+        .onAppear {
+            local.refreshDevicesAndApps()
+            local.confirmingStart = false
+            local.showMicList = false
+            local.showSourceOptions = false
+        }
+    }
+
+    private func inlinePickRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(isSelected ? accent : .secondary)
+                Text(title)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(isSelected ? accent.opacity(0.14) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var confirmationView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform.and.mic")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("Start Live Note?")
+                    .font(.system(size: 14, weight: .bold))
+            }
+
+            Text("Are you sure you want to start recording with:")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                if local.includeSystemAudio, local.captureSpecificApp, let app = local.selectedApp {
+                    RunningAppIconView(app: app, size: 20)
+                } else {
+                    Image(systemName: local.includeMicrophone ? "mic.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(accent)
+                }
+                Text(confirmationSummary)
+                    .font(.system(size: 12, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+            HStack(spacing: 8) {
+                Button("Back") {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        local.confirmingStart = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button {
+                    let incMic = local.includeMicrophone
+                    let incSys = local.includeSystemAudio
+                    let label = resolvedSourceLabel
+                    let bundleID = (incSys && local.captureSpecificApp) ? local.selectedApp?.bundleIdentifier : nil
+                    local.confirmingStart = false
+                    onStartSession(incMic, incSys, label, bundleID)
+                } label: {
+                    Text("Confirm & Start")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(accentFg)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5.5)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accent))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func checkboxRow(title: String, subtitle: String, icon: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: 9) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isOn ? accent : .secondary)
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isOn ? accent : .secondary)
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

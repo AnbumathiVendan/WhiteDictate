@@ -5,6 +5,9 @@ import SwiftUI
 @MainActor
 final class MeetingsTabLocalState: ObservableObject {
     @Published var newBlacklistApp: String = ""
+    @Published var showLiveNotePicker: Bool = false
+    @Published var runningApps: [RunningAudioApp] = SystemAudioRecorder.instantRunningApps()
+    @Published var isLoadingApps: Bool = false
     let multiSelect = MultiSelectTracker<UUID>()
     private var selectCancellable: AnyCancellable?
 
@@ -49,10 +52,10 @@ struct MeetingsTabView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Meetings")
+                        Text("Live Notes")
                             .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(palette.primaryText)
-                        Text("Capture mic + system audio, separate speakers locally, ask AI live, and review structured notes.")
+                        Text("Record meetings (Mic + System Audio) or YouTube/lecture audio (System Only), separate speakers locally, and summarize with AI.")
                             .font(.system(size: 12))
                             .foregroundStyle(palette.secondaryText)
                     }
@@ -73,17 +76,14 @@ struct MeetingsTabView: View {
                         if meetingCoordinator.state == .recording {
                             meetingCoordinator.stopAndSummarize()
                         } else if meetingCoordinator.state == .idle {
-                            if !notetakerManager.hasConfiguredFolder {
-                                guard notetakerManager.ensureFolderSelected(forcePrompt: true) != nil else { return }
-                            }
-                            meetingCoordinator.startMeeting(appName: "Meeting")
+                            localState.showLiveNotePicker = true
                         } else {
                             meetingCoordinator.onOpenPanelRequested?()
                         }
                     } label: {
                         Label(
-                            meetingCoordinator.state == .recording ? "Stop & Summarize" : "Record Meeting",
-                            systemImage: meetingCoordinator.state == .recording ? "stop.circle.fill" : "video.badge.plus"
+                            meetingCoordinator.state == .recording ? "Stop Live Note" : "New Live Note",
+                            systemImage: meetingCoordinator.state == .recording ? "stop.circle.fill" : "waveform.and.mic"
                         )
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(meetingCoordinator.state == .recording ? .white : accentFg)
@@ -91,6 +91,25 @@ struct MeetingsTabView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(meetingCoordinator.state == .recording ? .red : accentBlue)
                     .disabled(coordinator.state != .idle)
+                    .popover(isPresented: $localState.showLiveNotePicker, arrowEdge: .bottom) {
+                        LiveNoteSourcePopover(
+                            accent: accentBlue,
+                            accentFg: accentFg,
+                            selectedMicUID: settingsStore.settings.selectedInputDeviceUID,
+                            onSelectMic: { uid in
+                                settingsStore.settings.selectedInputDeviceUID = uid
+                            },
+                            onStartSession: { includeMic, includeSys, label, bundleID in
+                                localState.showLiveNotePicker = false
+                                meetingCoordinator.startLiveNote(
+                                    includeMicrophone: includeMic,
+                                    includeSystemAudio: includeSys,
+                                    sourceLabel: label,
+                                    targetApplicationBundleID: bundleID
+                                )
+                            }
+                        )
+                    }
                 }
                 .padding(.top, 18)
 
@@ -138,8 +157,7 @@ struct MeetingsTabView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(palette.secondaryText)
                         Spacer()
-                        Button("Grant Access") {
-                            _ = SystemAudioRecorder.requestScreenAudioPermission()
+                        Button("Open Settings") {
                             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                                 NSWorkspace.shared.open(url)
                             }
@@ -366,11 +384,11 @@ struct MeetingsTabView: View {
     }
 
     private var savedMeetingsSection: some View {
-        let meetings = documentStore.meetingDocuments
+        let meetings = documentStore.liveNoteDocuments
         let orderedIDs = meetings.map(\.id)
         let selectedCount = localState.multiSelect.selectedIDs.count
 
-        return cardShell(title: "Saved Meetings (\(meetings.count))") {
+        return cardShell(title: "Saved Live Notes (\(meetings.count))") {
             VStack(alignment: .leading, spacing: 10) {
                 if !meetings.isEmpty {
                     HStack(spacing: 8) {
@@ -394,8 +412,8 @@ struct MeetingsTabView: View {
                                 let selectedIDs = localState.multiSelect.selectedIDs
                                 let count = selectedIDs.count
                                 scrollState.pendingDelete = PendingDeleteConfirmation(
-                                    title: "Delete \(count) Meeting\(count == 1 ? "" : "s")?",
-                                    message: "The selected meeting transcript\(count == 1 ? "" : "s") and saved audio file\(count == 1 ? "" : "s") will be permanently deleted.",
+                                    title: "Delete \(count) Live Note\(count == 1 ? "" : "s")?",
+                                    message: "The selected Live Note\(count == 1 ? "" : "s"), transcript\(count == 1 ? "" : "s"), History record\(count == 1 ? "" : "s"), and saved audio file\(count == 1 ? "" : "s") will be permanently deleted.",
                                     confirmLabel: "Delete"
                                 ) {
                                     documentStore.deleteDocuments(ids: selectedIDs)
@@ -420,13 +438,13 @@ struct MeetingsTabView: View {
 
                 if meetings.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "video")
+                        Image(systemName: "waveform.and.mic")
                             .font(.system(size: 22))
                             .foregroundStyle(palette.secondaryText)
-                        Text("No recorded meetings yet")
+                        Text("No Live Notes yet")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(palette.secondaryText)
-                        Text("Click Record Meeting above, or turn on Auto-Detect to prompt when Zoom, Google Meet, Teams, or Discord starts.")
+                        Text("Click New Live Note above to record Mic + System Audio or System Audio Only, or turn on Auto-Detect for meetings.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(palette.secondaryText)
                             .multilineTextAlignment(.center)

@@ -200,6 +200,7 @@ struct CustomStylesTabView: View {
                 } label: {
                     Label(localState.isAddingNew ? "Cancel" : "New Style", systemImage: localState.isAddingNew ? "xmark" : "plus")
                         .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(accentFg)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accentBlue)
@@ -235,8 +236,11 @@ struct CustomStylesTabView: View {
 
                         HStack {
                             Spacer()
-                            Button("Save Style") {
+                            Button {
                                 addCustomStyle()
+                            } label: {
+                                Text("Save Style")
+                                    .foregroundStyle(accentFg)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(accentBlue)

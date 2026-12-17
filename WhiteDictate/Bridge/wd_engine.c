@@ -474,6 +474,111 @@ void wd_engine_destroy(wd_engine_t * engine) {
 /* Offline Segment Timestamps & Speaker Diarization (Sortformer)           */
 /* ----------------------------------------------------------------------- */
 
+static char * wd_trim_strdup(const char * s) {
+    if (!s) return strdup("");
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') {
+        s++;
+    }
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        len--;
+    }
+    char * out = (char *) malloc(len + 1);
+    if (!out) return NULL;
+    if (len > 0) memcpy(out, s, len);
+    out[len] = '\0';
+    return out;
+}
+
+static bool wd_word_ends_sentence(const char * s) {
+    if (!s) return false;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == '"' || s[len - 1] == '\'' || s[len - 1] == ')' || s[len - 1] == ']')) {
+        len--;
+    }
+    if (len == 0) return false;
+    char c = s[len - 1];
+    return c == '.' || c == '!' || c == '?';
+}
+
+static bool wd_word_ends_clause(const char * s) {
+    if (!s) return false;
+    size_t len = strlen(s);
+    if (len == 0) return false;
+    char c = s[len - 1];
+    return c == ',' || c == ';' || c == ':';
+}
+
+static bool wd_push_segment_from_words(wd_transcript_segment_t ** segs,
+                                       int *                      count,
+                                       int *                      cap,
+                                       const wd_transcript_word_t * words,
+                                       int                        start_idx,
+                                       int                        end_idx,
+                                       int32_t                    speaker_id,
+                                       const char *               override_text) {
+    if (end_idx <= start_idx) return true;
+    int sub_cnt = end_idx - start_idx;
+
+    if (*count >= *cap) {
+        int new_cap = (*cap == 0) ? 16 : (*cap * 2);
+        wd_transcript_segment_t * grown = (wd_transcript_segment_t *) realloc(*segs, (size_t) new_cap * sizeof(wd_transcript_segment_t));
+        if (!grown) return false;
+        *segs = grown;
+        *cap  = new_cap;
+    }
+
+    char * joined = NULL;
+    if (override_text != NULL) {
+        joined = wd_strdup_safe(override_text);
+    } else {
+        size_t total_len = 0;
+        for (int i = start_idx; i < end_idx; i++) {
+            total_len += strlen(words[i].text) + 1;
+        }
+        joined = (char *) malloc(total_len + 1);
+        if (!joined) return false;
+        char * p = joined;
+        for (int i = start_idx; i < end_idx; i++) {
+            if (i > start_idx) {
+                *p++ = ' ';
+            }
+            size_t wl = strlen(words[i].text);
+            if (wl > 0) {
+                memcpy(p, words[i].text, wl);
+                p += wl;
+            }
+        }
+        *p = '\0';
+    }
+    if (!joined) return false;
+
+    wd_transcript_word_t * sub_words = (wd_transcript_word_t *) calloc((size_t) sub_cnt, sizeof(wd_transcript_word_t));
+    if (!sub_words) {
+        free(joined);
+        return false;
+    }
+    for (int i = 0; i < sub_cnt; i++) {
+        sub_words[i].t0_ms = words[start_idx + i].t0_ms;
+        sub_words[i].t1_ms = words[start_idx + i].t1_ms;
+        sub_words[i].text  = wd_strdup_safe(words[start_idx + i].text);
+    }
+
+    wd_transcript_segment_t * dst = &(*segs)[*count];
+    memset(dst, 0, sizeof(*dst));
+    dst->t0_ms      = sub_words[0].t0_ms;
+    dst->t1_ms      = sub_words[sub_cnt - 1].t1_ms;
+    if (dst->t1_ms < dst->t0_ms + 80) {
+        dst->t1_ms = dst->t0_ms + 80;
+    }
+    dst->speaker_id = speaker_id;
+    dst->text       = joined;
+    dst->words      = sub_words;
+    dst->n_words    = (int32_t) sub_cnt;
+    (*count)++;
+    return true;
+}
+
 int wd_offline_run_segments(wd_engine_t *              engine,
                             const float *              samples,
                             int                        n_samples,
@@ -533,22 +638,106 @@ int wd_offline_run_segments(wd_engine_t *              engine,
 
     int n_segs = transcribe_n_segments(engine->session);
     if (n_segs > 0) {
-        wd_transcript_segment_t * segs = (wd_transcript_segment_t *) calloc((size_t) n_segs, sizeof(wd_transcript_segment_t));
-        if (!segs) {
-            return TRANSCRIBE_ERR_OOM;
-        }
-        int valid = 0;
+        wd_transcript_segment_t * segs  = NULL;
+        int                       valid = 0;
+        int                       cap   = 0;
+
         for (int i = 0; i < n_segs; i++) {
             struct transcribe_segment s;
             transcribe_segment_init(&s);
-            if (transcribe_get_segment(engine->session, i, &s) == TRANSCRIBE_OK && s.text != NULL) {
-                segs[valid].t0_ms      = s.t0_ms;
-                segs[valid].t1_ms      = s.t1_ms;
-                segs[valid].speaker_id = s.speaker_id;
-                segs[valid].text       = wd_strdup_safe(s.text);
-                valid++;
+            if (transcribe_get_segment(engine->session, i, &s) != TRANSCRIBE_OK || s.text == NULL) {
+                continue;
+            }
+
+            wd_transcript_word_t * seg_words = NULL;
+            int                    n_w       = 0;
+            if (s.n_words > 0) {
+                seg_words = (wd_transcript_word_t *) calloc((size_t) s.n_words, sizeof(wd_transcript_word_t));
+                if (seg_words) {
+                    for (int wi = 0; wi < s.n_words; wi++) {
+                        struct transcribe_word w;
+                        transcribe_word_init(&w);
+                        if (transcribe_get_word(engine->session, s.first_word + wi, &w) == TRANSCRIBE_OK && w.text != NULL) {
+                            char * trimmed = wd_trim_strdup(w.text);
+                            if (trimmed && trimmed[0] != '\0') {
+                                int64_t wt0 = (w.t0_ms >= 0) ? w.t0_ms : 0;
+                                int64_t wt1 = (w.t1_ms > wt0) ? w.t1_ms : (wt0 + 60);
+                                seg_words[n_w].t0_ms = wt0;
+                                seg_words[n_w].t1_ms = wt1;
+                                seg_words[n_w].text  = trimmed;
+                                n_w++;
+                            } else {
+                                free(trimmed);
+                            }
+                        }
+                    }
+                }
+            }
+
+            bool should_split = (n_w > 0) && (n_segs == 1 || (s.t1_ms - s.t0_ms) > 10000 || n_w > 24);
+            if (should_split) {
+                int chunk_start = 0;
+                for (int wi = 0; wi < n_w; wi++) {
+                    if (wi > chunk_start) {
+                        int64_t pause_ms = seg_words[wi].t0_ms - seg_words[wi - 1].t1_ms;
+                        if (pause_ms >= 650) {
+                            wd_push_segment_from_words(&segs, &valid, &cap, seg_words, chunk_start, wi, s.speaker_id, NULL);
+                            chunk_start = wi;
+                        }
+                    }
+                    int     cnt     = (wi - chunk_start) + 1;
+                    int64_t span_ms = seg_words[wi].t1_ms - seg_words[chunk_start].t0_ms;
+                    bool    flush   = false;
+                    if (wd_word_ends_sentence(seg_words[wi].text) && (cnt >= 4 || span_ms >= 1800)) {
+                        flush = true;
+                    } else if (wd_word_ends_clause(seg_words[wi].text) && (cnt >= 14 || span_ms >= 6000)) {
+                        flush = true;
+                    } else if (cnt >= 22 || span_ms >= 9000) {
+                        flush = true;
+                    }
+                    if (flush) {
+                        wd_push_segment_from_words(&segs, &valid, &cap, seg_words, chunk_start, wi + 1, s.speaker_id, NULL);
+                        chunk_start = wi + 1;
+                    }
+                }
+                if (chunk_start < n_w) {
+                    wd_push_segment_from_words(&segs, &valid, &cap, seg_words, chunk_start, n_w, s.speaker_id, NULL);
+                }
+            } else if (n_w > 0) {
+                wd_push_segment_from_words(&segs, &valid, &cap, seg_words, 0, n_w, s.speaker_id, s.text);
+                if (valid > 0) {
+                    segs[valid - 1].t0_ms = s.t0_ms;
+                    segs[valid - 1].t1_ms = s.t1_ms;
+                }
+            } else {
+                if (valid >= cap) {
+                    int new_cap = (cap == 0) ? n_segs : (cap * 2);
+                    wd_transcript_segment_t * grown = (wd_transcript_segment_t *) realloc(segs, (size_t) new_cap * sizeof(wd_transcript_segment_t));
+                    if (grown) {
+                        segs = grown;
+                        cap  = new_cap;
+                    }
+                }
+                if (valid < cap) {
+                    memset(&segs[valid], 0, sizeof(wd_transcript_segment_t));
+                    segs[valid].t0_ms      = s.t0_ms;
+                    segs[valid].t1_ms      = s.t1_ms;
+                    segs[valid].speaker_id = s.speaker_id;
+                    segs[valid].text       = wd_strdup_safe(s.text);
+                    segs[valid].words      = NULL;
+                    segs[valid].n_words    = 0;
+                    valid++;
+                }
+            }
+
+            if (seg_words) {
+                for (int wi = 0; wi < n_w; wi++) {
+                    free(seg_words[wi].text);
+                }
+                free(seg_words);
             }
         }
+
         if (valid > 0) {
             *out_segments   = segs;
             *out_n_segments = valid;
@@ -567,6 +756,8 @@ int wd_offline_run_segments(wd_engine_t *              engine,
         one[0].t1_ms      = (int64_t) n_samples * 1000 / 16000;
         one[0].speaker_id = 0;
         one[0].text       = wd_strdup_safe(full);
+        one[0].words      = NULL;
+        one[0].n_words    = 0;
         *out_segments     = one;
         *out_n_segments   = 1;
     }
@@ -577,6 +768,12 @@ void wd_segments_free(wd_transcript_segment_t * segs, int n_segs) {
     if (!segs) return;
     for (int i = 0; i < n_segs; i++) {
         free(segs[i].text);
+        if (segs[i].words) {
+            for (int j = 0; j < segs[i].n_words; j++) {
+                free(segs[i].words[j].text);
+            }
+            free(segs[i].words);
+        }
     }
     free(segs);
 }

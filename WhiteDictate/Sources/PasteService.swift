@@ -15,6 +15,27 @@ enum PasteOutcome: Equatable {
 }
 
 enum PasteService {
+    private static let browserBundleIDs: Set<String> = [
+        "com.apple.Safari",
+        "com.apple.SafariTechnologyPreview",
+        "com.google.Chrome",
+        "com.google.Chrome.canary",
+        "com.google.Chrome.beta",
+        "org.chromium.Chromium",
+        "company.thebrowser.Browser",
+        "company.thebrowser.dia",
+        "com.brave.Browser",
+        "com.microsoft.edgemac",
+        "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "org.mozilla.firefox",
+        "app.zen-browser.zen",
+        "com.kagi.kagimacOS",
+        "com.duckduckgo.macos.browser",
+        "ai.perplexity.comet",
+        "com.sigmaos.sigmaos.macos",
+    ]
+
     private static let textInputRoles: Set<String> = [
         kAXTextFieldRole as String,
         kAXTextAreaRole as String,
@@ -180,10 +201,23 @@ enum PasteService {
         let bundleID = frontApp?.bundleIdentifier ?? ""
         let isFinder = (bundleID == "com.apple.finder")
         let isTerminal = terminalBundleIDs.contains(bundleID)
+        let isBrowser = browserBundleIDs.contains(bundleID)
+
+        if let frontApp, isBrowser {
+            let appEl = AXUIElementCreateApplication(frontApp.processIdentifier)
+            // Ensure Chromium / WebKit expose live DOM <input> elements (e.g. YouTube Search)
+            AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
 
         let systemWide = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef)
+        var status = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef)
+
+        if (status != .success || focusedRef == nil), let frontApp {
+            let appEl = AXUIElementCreateApplication(frontApp.processIdentifier)
+            status = AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef)
+        }
 
         guard status == .success, let rawElement = focusedRef else {
             // Empty Desktop / Finder without an active rename field often reports no focused element
@@ -191,46 +225,82 @@ enum PasteService {
         }
         let element = rawElement as! AXUIElement
 
-        let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
-        let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as String) ?? ""
-        if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
-            return false
-        }
+        // Walk self + up to 4 ancestors so nested web spans / combobox children are caught safely
+        var cursor: AXUIElement? = element
+        for depth in 0..<5 {
+            guard let node = cursor else { break }
+            let role = copyStringAttribute(node, attribute: kAXRoleAttribute as String) ?? ""
+            let subrole = copyStringAttribute(node, attribute: kAXSubroleAttribute as String) ?? ""
 
-        if textInputRoles.contains(role) || textInputRoles.contains(subrole) {
-            return true
-        }
+            if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+                return false
+            }
 
-        // In Finder/Desktop, only paste when a text field (e.g. file rename, Search, Go To) is focused
-        if isFinder {
-            return false
-        }
+            if textInputRoles.contains(role) || textInputRoles.contains(subrole) {
+                return true
+            }
 
-        if nonTextControlRoles.contains(role) {
-            return false
-        }
+            if depth == 0 && nonTextControlRoles.contains(role) {
+                return false
+            }
 
-        // Electron / Chromium / WebKit editable areas & rich editors
-        if isAttributeSettable(element, attribute: kAXValueAttribute as String)
-            || isAttributeSettable(element, attribute: kAXSelectedTextAttribute as String) {
-            return true
-        }
+            if depth == 0 && isFinder {
+                return false
+            }
 
-        var editableAncestor: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, "AXEditableAncestor" as CFString, &editableAncestor) == .success,
-           editableAncestor != nil {
-            return true
-        }
+            if isBoolAttributeTrue(node, attribute: "AXEditable")
+                || isAttributeSettable(node, attribute: kAXValueAttribute as String)
+                || isAttributeSettable(node, attribute: kAXSelectedTextAttribute as String)
+                || isAttributeSettable(node, attribute: kAXSelectedTextRangeAttribute as String) {
+                return true
+            }
 
-        var caretLine: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXInsertionPointLineNumberAttribute as CFString, &caretLine) == .success,
-           caretLine != nil {
-            return true
+            var editableAncestor: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, "AXEditableAncestor" as CFString, &editableAncestor) == .success,
+               editableAncestor != nil {
+                return true
+            }
+
+            var caretLine: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXInsertionPointLineNumberAttribute as CFString, &caretLine) == .success,
+               caretLine != nil {
+                return true
+            }
+
+            if hasAttribute(node, attribute: kAXPlaceholderValueAttribute as String) {
+                return true
+            }
+
+            if let roleDesc = copyStringAttribute(node, attribute: kAXRoleDescriptionAttribute as String)?.lowercased(),
+               role != (kAXButtonRole as String),
+               role != "AXLink",
+               (roleDesc.contains("text") || roleDesc.contains("search") || roleDesc.contains("combo") || roleDesc.contains("edit")) {
+                return true
+            }
+
+            var parentRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parentRef) == .success,
+               let parent = parentRef {
+                cursor = (parent as! AXUIElement)
+            } else {
+                cursor = nil
+            }
         }
 
         // Custom GPU-rendered terminals (Ghostty, Alacritty, Kitty, etc.) expose AXGroup/AXWindow on canvas
         if isTerminal {
             return true
+        }
+
+        // Fallback for Chromium/Electron WebAreas where focus is inside a custom web widget
+        if isBrowser {
+            let role = copyStringAttribute(element, attribute: kAXRoleAttribute as String) ?? ""
+            if role == "AXWebArea" {
+                if hasAttribute(element, attribute: "AXSelectedTextMarkerRange")
+                    || hasAttribute(element, attribute: kAXSelectedTextRangeAttribute as String) {
+                    return true
+                }
+            }
         }
 
         return false
@@ -356,6 +426,19 @@ enum PasteService {
             return false
         }
         return settable.boolValue
+    }
+
+    private static func isBoolAttributeTrue(_ element: AXUIElement, attribute: String) -> Bool {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+            return false
+        }
+        return (value as? NSNumber)?.boolValue == true
+    }
+
+    private static func hasAttribute(_ element: AXUIElement, attribute: String) -> Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success && value != nil
     }
 
     private static func simulateCmdV() {

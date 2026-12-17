@@ -99,11 +99,19 @@ void wd_engine_destroy(wd_engine_t * engine);
 /* Offline Segment Timestamps & Speaker Diarization (Sortformer)           */
 /* ----------------------------------------------------------------------- */
 
-typedef struct wd_transcript_segment {
+typedef struct wd_transcript_word {
     int64_t t0_ms;
     int64_t t1_ms;
-    int32_t speaker_id;
     char *  text;
+} wd_transcript_word_t;
+
+typedef struct wd_transcript_segment {
+    int64_t                t0_ms;
+    int64_t                t1_ms;
+    int32_t                speaker_id;
+    char *                 text;
+    wd_transcript_word_t * words;
+    int32_t                n_words;
 } wd_transcript_segment_t;
 
 /// Runs offline transcription requesting segment/word timestamps when the loaded model supports them.

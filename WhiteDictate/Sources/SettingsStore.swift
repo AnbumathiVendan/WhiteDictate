@@ -679,6 +679,7 @@ struct AppSettings: Codable {
     var fileIncludeTimestamps: Bool
     var meetingAutoDetectBlacklist: [String]
     var meetingHideFromScreenShare: Bool
+    var skippedSystemAudioPrompt: Bool
 
     enum CodingKeys: String, CodingKey {
         case modelPath, hotkeyKeyCode, hotkeyModifiers, aiHotkeyKeyCode, aiHotkeyModifiers
@@ -703,6 +704,7 @@ struct AppSettings: Codable {
         case meetingIncludeTimestamps, meetingEnableDiarization
         case watchFolderEnabled, watchFolderPath, fileIncludeTimestamps
         case meetingAutoDetectBlacklist, meetingHideFromScreenShare
+        case skippedSystemAudioPrompt
     }
 
     init(
@@ -772,7 +774,8 @@ struct AppSettings: Codable {
         watchFolderPath: String = "",
         fileIncludeTimestamps: Bool = true,
         meetingAutoDetectBlacklist: [String] = [],
-        meetingHideFromScreenShare: Bool = false
+        meetingHideFromScreenShare: Bool = false,
+        skippedSystemAudioPrompt: Bool = false
     ) {
         self.modelPath = modelPath
         self.hotkeyKeyCode = hotkeyKeyCode
@@ -841,6 +844,7 @@ struct AppSettings: Codable {
         self.fileIncludeTimestamps = fileIncludeTimestamps
         self.meetingAutoDetectBlacklist = meetingAutoDetectBlacklist
         self.meetingHideFromScreenShare = meetingHideFromScreenShare
+        self.skippedSystemAudioPrompt = skippedSystemAudioPrompt
     }
 
     init(from decoder: Decoder) throws {
@@ -932,6 +936,7 @@ struct AppSettings: Codable {
         fileIncludeTimestamps = try c.decodeIfPresent(Bool.self, forKey: .fileIncludeTimestamps) ?? true
         meetingAutoDetectBlacklist = try c.decodeIfPresent([String].self, forKey: .meetingAutoDetectBlacklist) ?? []
         meetingHideFromScreenShare = try c.decodeIfPresent(Bool.self, forKey: .meetingHideFromScreenShare) ?? false
+        skippedSystemAudioPrompt = try c.decodeIfPresent(Bool.self, forKey: .skippedSystemAudioPrompt) ?? false
 
         if let savedAIKey = try c.decodeIfPresent(UInt16.self, forKey: .aiHotkeyKeyCode),
            let savedAIMods = try c.decodeIfPresent(UInt64.self, forKey: .aiHotkeyModifiers) {

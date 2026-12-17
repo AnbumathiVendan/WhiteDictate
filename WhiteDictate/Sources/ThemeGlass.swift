@@ -17,7 +17,7 @@ struct ThemePalette {
         }
         if let ns = NSColor(hex: hex)?.usingColorSpace(.sRGB) {
             let lum = 0.299 * ns.redComponent + 0.587 * ns.greenComponent + 0.114 * ns.blueComponent
-            return lum > 0.68 ? Color.black : Color.white
+            return lum > 0.62 ? Color.black : Color.white
         }
         return Color.white
     }

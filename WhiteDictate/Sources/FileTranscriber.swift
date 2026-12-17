@@ -489,12 +489,16 @@ final class FileTranscriber: ObservableObject {
                                     let rawStr = raw.text.map { String(cString: $0) } ?? ""
                                     let cleanPart = TextCleanup.cleanFast(rawStr, removeFillers: removeFillers, customWords: customWords)
                                     guard !cleanPart.isEmpty else { continue }
+                                    let shiftedWords = TranscriptSegmentItem.extractShiftedWords(from: raw, offsetMs: chunkOffsetMs)
+                                    let t0 = chunkOffsetMs + max(0, raw.t0_ms)
+                                    let t1 = chunkOffsetMs + max(raw.t1_ms, raw.t0_ms + 120)
                                     segs.append(
                                         TranscriptSegmentItem(
-                                            t0Ms: chunkOffsetMs + raw.t0_ms,
-                                            t1Ms: chunkOffsetMs + max(raw.t1_ms, raw.t0_ms + 500),
+                                            t0Ms: t0,
+                                            t1Ms: t1,
                                             speakerID: raw.speaker_id,
-                                            text: cleanPart
+                                            text: cleanPart,
+                                            words: shiftedWords
                                         )
                                     )
                                 }

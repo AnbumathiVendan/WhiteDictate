@@ -41,6 +41,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let docs = TranscriptDocumentStore()
         notetaker.documentStore = docs
         fileTranscriber.documentStore = docs
+
+        // Bidirectional cascade delete across History <-> Dictations / Live Notes / Transcriptions / Notetaker
+        history.onCascadeDeleteDocumentIDs = { [weak docs] docIDs in
+            docs?.deleteDocuments(ids: docIDs, cascadeHistory: false)
+        }
+        history.onCascadeDeleteNotetakerEntries = { [weak notetaker] entries in
+            notetaker?.deleteNotesMatching(entries: entries)
+        }
+        history.onCascadeClearAllDocumentsAndNotes = { [weak docs, weak notetaker] in
+            docs?.clearAllDocumentsWithoutCascade()
+            notetaker?.deleteAllNotesWithoutCascade()
+        }
+        docs.onCascadeDeleteHistoryForDocuments = { [weak history] docIDs in
+            history?.deleteEntriesForDocuments(documentIDs: docIDs)
+        }
+        notetaker.onCascadeDeleteHistoryForNote = { [weak history] note in
+            history?.deleteEntryForNote(
+                filename: note.filename,
+                markdown: note.markdownContent,
+                modifiedAt: note.modifiedAt
+            )
+        }
         let dictCoordinator = DictationCoordinator(
             settingsStore: settings,
             historyStore: history,
@@ -84,6 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         meetingCoord.onClosePanelRequested = { [weak panelCtrl] in
             panelCtrl?.hide()
+        }
+        meetingCoord.onOpenCompletedDocumentRequested = { [weak self] doc in
+            self?.openMainWindowWithDocument(doc, onTab: 9)
         }
         let watcher = WatchFolderService(
             settingsStore: settings,
@@ -173,12 +198,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.openMainWindow(tab: 0, forceWelcome: true)
             }
         } else {
-            if !AudioRecorder.hasPermission() {
-                AudioRecorder.requestPermission { _ in }
-            }
             let launchTab = justUpdated ? 0 : 8
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
                 self?.openMainWindow(tab: launchTab)
+            }
+            if justUpdated || shouldPromptPermissionsChecklist() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                    guard let self, self.shouldPromptPermissionsChecklist() else { return }
+                    self.openAccessibilityGuide()
+                }
             }
         }
 
@@ -258,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         homeItem.target = self
         let transItem = navMenu.addItem(withTitle: "Transcriptions", action: #selector(menuOpenTranscribeFile), keyEquivalent: "2")
         transItem.target = self
-        let meetingsNavItem = navMenu.addItem(withTitle: "Meetings", action: #selector(menuOpenMeetings), keyEquivalent: "3")
+        let meetingsNavItem = navMenu.addItem(withTitle: "Live Notes", action: #selector(menuOpenMeetings), keyEquivalent: "3")
         meetingsNavItem.target = self
         let dictationsNavItem = navMenu.addItem(withTitle: "Dictations", action: #selector(menuOpenDictations), keyEquivalent: "4")
         dictationsNavItem.target = self
@@ -294,20 +322,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         revealRecsItem.target = self
         dictateMenuItem.submenu = dictateMenu
 
-        // 4. Meetings & Audio Menu
+        // 4. Live Notes & Audio Menu
         let captureMenuItem = NSMenuItem()
         mainMenu.addItem(captureMenuItem)
-        let captureMenu = NSMenu(title: "Meetings & Audio")
-        let recordMeetingItem = captureMenu.addItem(withTitle: "Start / Stop Meeting Recorder", action: #selector(menuToggleMeeting), keyEquivalent: "")
+        let captureMenu = NSMenu(title: "Live Notes")
+        let recordMeetingItem = captureMenu.addItem(withTitle: "Start / Stop Live Note (Mic + System)", action: #selector(menuToggleMeeting), keyEquivalent: "")
         recordMeetingItem.target = self
-        let audioTransItem = captureMenu.addItem(withTitle: "Start / Stop Audio Transcriber", action: #selector(menuToggleAudioTranscriber), keyEquivalent: "")
+        let audioTransItem = captureMenu.addItem(withTitle: "Start / Stop Live Note (System Audio Only)", action: #selector(menuToggleAudioTranscriber), keyEquivalent: "")
         audioTransItem.target = self
         let startNoteItem = captureMenu.addItem(withTitle: "Start / Stop Voice Notetaker", action: #selector(menuToggleNotetaker), keyEquivalent: "")
         startNoteItem.target = self
-        let showLiveWinItem = captureMenu.addItem(withTitle: "Show Live Meeting / Audio Window", action: #selector(menuShowLiveMeetingPanel), keyEquivalent: "")
+        let showLiveWinItem = captureMenu.addItem(withTitle: "Show Live Note Window", action: #selector(menuShowLiveMeetingPanel), keyEquivalent: "")
         showLiveWinItem.target = self
         captureMenu.addItem(.separator())
-        let openMeetingsItem = captureMenu.addItem(withTitle: "Meetings & Auto-Detect Blacklist…", action: #selector(menuOpenMeetings), keyEquivalent: "")
+        let openMeetingsItem = captureMenu.addItem(withTitle: "Live Notes & Auto-Detect Blacklist…", action: #selector(menuOpenMeetings), keyEquivalent: "")
         openMeetingsItem.target = self
         let fileTabItem = captureMenu.addItem(withTitle: "Transcribe Audio / Video Files…", action: #selector(menuOpenTranscribeFile), keyEquivalent: "")
         fileTabItem.target = self
@@ -530,6 +558,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Main Window
 
+    private func openMainWindowWithDocument(_ doc: TranscriptDocument, onTab tab: Int) {
+        navigation.isNavigatingHistory = true
+        openMainWindow(tab: tab, forceWelcome: false)
+        navigation.settingsLocalState.activeFolder = nil
+        navigation.settingsLocalState.activeReaderDocument = doc
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.navigation.isNavigatingHistory = false
+            self.navigation.recordLocation(
+                AppWindowNavigation.NavLocation(tab: tab, folderID: nil, readerDocumentID: doc.id)
+            )
+        }
+    }
+
     private func openMainWindow(tab: Int, forceWelcome: Bool? = nil) {
         if let forceWelcome {
             navigation.showWelcome = forceWelcome
@@ -647,6 +689,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: win, queue: .main, using: saveBlock)
         NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: win, queue: .main, using: saveBlock)
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: win, queue: .main, using: closeBlock)
+    }
+
+    private func shouldPromptPermissionsChecklist() -> Bool {
+        let missingMic = !AudioRecorder.hasPermission()
+        let missingAx = !hotkeyManager.isAccessibilityTrusted
+        let missingSys = !SystemAudioRecorder.hasScreenAudioPermission() && !settingsStore.settings.skippedSystemAudioPrompt
+        return missingMic || missingAx || missingSys
     }
 
     private func openAccessibilityGuide() {

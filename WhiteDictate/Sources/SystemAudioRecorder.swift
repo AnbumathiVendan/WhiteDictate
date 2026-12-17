@@ -10,13 +10,24 @@ struct RunningAudioApp: Identifiable, Hashable, Sendable {
     var id: String { bundleIdentifier }
     let name: String
     let bundleIdentifier: String
+
+    func resolveAppIcon() -> NSImage? {
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first,
+           let icon = running.icon {
+            return icon
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        return nil
+    }
 }
 
 /// Captures synchronized 16 kHz mono Float32 audio from the microphone and/or
 /// macOS system audio (whole system or a specific app) via `ScreenCaptureKit`.
 final class SystemAudioRecorder: NSObject, @unchecked Sendable {
     private let micRecorder = AudioRecorder()
-    private let audioQueue = DispatchQueue(label: "com.anbu.whitedictate.systemaudio", qos: .userInitiated)
+    private let audioQueue = DispatchQueue(label: "com.anbu.whitedictate.systemaudio", qos: .userInteractive)
     private let lock = NSLock()
 
     private var stream: SCStream?
@@ -57,22 +68,8 @@ final class SystemAudioRecorder: NSObject, @unchecked Sendable {
     }
 
     static func listRunningAudioApps() async -> [RunningAudioApp] {
-        var combined: [String: RunningAudioApp] = [:]
-        for app in instantRunningApps() {
-            combined[app.bundleIdentifier] = app
-        }
-        if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) {
-            let ownBundle = Bundle.main.bundleIdentifier
-            for app in content.applications {
-                let bid = app.bundleIdentifier
-                let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !bid.isEmpty, !name.isEmpty, bid != ownBundle else { continue }
-                if combined[bid] == nil {
-                    combined[bid] = RunningAudioApp(name: name, bundleIdentifier: bid)
-                }
-            }
-        }
-        return combined.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        // Strictly list regular foreground/Dock user apps (never background helpers or XPC services)
+        return instantRunningApps()
     }
 
     func start(
@@ -129,17 +126,28 @@ final class SystemAudioRecorder: NSObject, @unchecked Sendable {
                 }
 
                 let filter: SCContentFilter
-                if let targetBID = targetApplicationBundleID,
-                   let targetApp = content.applications.first(where: { $0.bundleIdentifier == targetBID }) {
-                    filter = SCContentFilter(
-                        display: display,
-                        including: [targetApp],
-                        exceptingWindows: []
-                    )
-                } else {
-                    if targetApplicationBundleID != nil {
-                        onSystemAudioStatus(false, "Selected app is not running anymore; capturing system audio instead.")
+                if let targetBID = targetApplicationBundleID {
+                    let matchingApps = content.applications.filter {
+                        $0.bundleIdentifier == targetBID || $0.bundleIdentifier.hasPrefix(targetBID + ".")
                     }
+                    if !matchingApps.isEmpty {
+                        filter = SCContentFilter(
+                            display: display,
+                            including: matchingApps,
+                            exceptingWindows: []
+                        )
+                    } else {
+                        onSystemAudioStatus(false, "Selected app is not running anymore; capturing system audio instead.")
+                        let excludedApps = content.applications.filter {
+                            $0.bundleIdentifier == Bundle.main.bundleIdentifier
+                        }
+                        filter = SCContentFilter(
+                            display: display,
+                            excludingApplications: excludedApps,
+                            exceptingWindows: []
+                        )
+                    }
+                } else {
                     let excludedApps = content.applications.filter {
                         $0.bundleIdentifier == Bundle.main.bundleIdentifier
                     }

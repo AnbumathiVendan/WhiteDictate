@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 enum HomeSearchFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case transcriptions = "Transcriptions"
-    case meetings = "Meetings"
+    case meetings = "Live Notes"
     case dictations = "Dictations"
     case voiceMemo = "Voice Memos"
     case interview = "Interviews"
@@ -54,9 +54,9 @@ struct HomeTabView: View {
         case .all:
             break
         case .transcriptions:
-            list = list.filter { $0.category != .meeting && $0.category != .dictation }
+            list = list.filter { !documentStore.isLiveNoteDocument($0) && $0.category != .dictation }
         case .meetings:
-            list = list.filter { $0.category == .meeting }
+            list = list.filter { documentStore.isLiveNoteDocument($0) }
         case .dictations:
             list = []
         case .voiceMemo:
@@ -64,7 +64,7 @@ struct HomeTabView: View {
         case .interview:
             list = list.filter { $0.category == .interview }
         case .lecture:
-            list = list.filter { $0.category == .lecture }
+            list = list.filter { $0.category == .lecture && !documentStore.isLiveNoteDocument($0) }
         case .subtitles:
             list = list.filter { $0.category == .subtitles }
         }
@@ -81,11 +81,11 @@ struct HomeTabView: View {
     }
 
     private var recentTranscriptions: [TranscriptDocument] {
-        Array(filteredDocuments.filter { $0.category != .meeting && $0.category != .dictation }.prefix(15))
+        Array(filteredDocuments.filter { !documentStore.isLiveNoteDocument($0) && $0.category != .dictation }.prefix(15))
     }
 
     private var recentMeetings: [TranscriptDocument] {
-        Array(filteredDocuments.filter { $0.category == .meeting }.prefix(15))
+        Array(filteredDocuments.filter { documentStore.isLiveNoteDocument($0) }.prefix(15))
     }
 
     private var recentDictations: [TranscriptionEntry] {
@@ -191,7 +191,7 @@ struct HomeTabView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(palette.secondaryText)
 
-            TextField("Search transcripts, meetings, or dictations — or drag & drop files anywhere…", text: $localState.searchQuery)
+            TextField("Search transcripts, live notes, or dictations — or drag & drop files anywhere…", text: $localState.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
 
@@ -313,10 +313,10 @@ struct HomeTabView: View {
         return VStack(spacing: 10) {
             if isMeetingActive {
                 HStack(spacing: 10) {
-                    Image(systemName: meetingCoordinator.sessionMode == .audioTranscriber ? "waveform.badge.mic" : "video.fill")
+                    Image(systemName: "waveform.and.mic")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(accent)
-                    Text("\(meetingCoordinator.sessionMode == .audioTranscriber ? "Audio Transcriber" : "Meeting") session active — \(meetingCoordinator.activeAppName)")
+                    Text("Live Note session active — \(meetingCoordinator.activeAppName)")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.primaryText)
                         .lineLimit(1)
@@ -360,46 +360,33 @@ struct HomeTabView: View {
                 }
 
                 quickActionTile(
-                    title: "Start Audio Transcript",
-                    subtitle: isMeetingActive && meetingCoordinator.sessionMode == .audioTranscriber ? "Show active Audio window" : "System or app audio only",
-                    icon: "speaker.wave.2.fill",
-                    tint: Color(red: 0.09, green: 0.72, blue: 0.64)
+                    title: isMeetingActive ? "Show Live Note" : "New Live Note",
+                    subtitle: isMeetingActive ? "Open active Live Note window" : "Mic + System, or System/App audio",
+                    icon: "waveform.and.mic",
+                    tint: Color(red: 0.24, green: 0.56, blue: 0.96)
                 ) {
                     if meetingCoordinator.state != .idle {
                         meetingCoordinator.onOpenPanelRequested?()
                     } else {
-                        localState.runningApps = SystemAudioRecorder.instantRunningApps()
-                        localState.isLoadingApps = true
                         localState.showAudioTranscriberPicker = true
-                        Task {
-                            localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
-                            localState.isLoadingApps = false
-                        }
                     }
                 }
                 .popover(isPresented: $localState.showAudioTranscriberPicker, arrowEdge: .bottom) {
-                    AudioTranscriberSourcePopover(
-                        runningApps: localState.runningApps,
-                        isLoading: localState.isLoadingApps,
+                    LiveNoteSourcePopover(
                         accent: accent,
-                        onSelectSystemAudio: {
-                            localState.showAudioTranscriberPicker = false
-                            meetingCoordinator.startAudioTranscriber(sourceLabel: "System Audio", targetApplicationBundleID: nil)
+                        accentFg: accentFg,
+                        selectedMicUID: settingsStore.settings.selectedInputDeviceUID,
+                        onSelectMic: { uid in
+                            settingsStore.settings.selectedInputDeviceUID = uid
                         },
-                        onSelectApp: { app in
+                        onStartSession: { includeMic, includeSys, label, bundleID in
                             localState.showAudioTranscriberPicker = false
-                            meetingCoordinator.startAudioTranscriber(
-                                sourceLabel: app.name,
-                                targetApplicationBundleID: app.bundleIdentifier
+                            meetingCoordinator.startLiveNote(
+                                includeMicrophone: includeMic,
+                                includeSystemAudio: includeSys,
+                                sourceLabel: label,
+                                targetApplicationBundleID: bundleID
                             )
-                        },
-                        onRefresh: {
-                            localState.runningApps = SystemAudioRecorder.instantRunningApps()
-                            localState.isLoadingApps = true
-                            Task {
-                                localState.runningApps = await SystemAudioRecorder.listRunningAudioApps()
-                                localState.isLoadingApps = false
-                            }
                         }
                     )
                 }
@@ -417,28 +404,21 @@ struct HomeTabView: View {
                 }
 
                 quickActionTile(
-                    title: isMeetingActive && meetingCoordinator.sessionMode == .meeting ? "Show Meeting Window" : "New Meeting",
-                    subtitle: "Mic + system audio & AI Q&A",
-                    icon: "video.fill",
-                    tint: Color(red: 0.24, green: 0.56, blue: 0.96)
-                ) {
-                    if !notetakerManager.hasConfiguredFolder {
-                        _ = notetakerManager.ensureFolderSelected(forcePrompt: false)
-                    }
-                    if meetingCoordinator.state == .idle {
-                        meetingCoordinator.startMeeting(appName: "Meeting")
-                    } else {
-                        meetingCoordinator.onOpenPanelRequested?()
-                    }
-                }
-
-                quickActionTile(
                     title: "Transcribe Audio / Video",
                     subtitle: "Batch queue audio or video",
                     icon: "doc.badge.plus",
                     tint: Color(red: 0.14, green: 0.68, blue: 0.58)
                 ) {
                     onOpenFilesWithCategory(nil)
+                }
+
+                quickActionTile(
+                    title: "History",
+                    subtitle: "All recordings & playback",
+                    icon: "clock.arrow.circlepath",
+                    tint: Color(red: 0.96, green: 0.62, blue: 0.18)
+                ) {
+                    onSwitchTab(4)
                 }
 
                 quickActionTile(
@@ -535,7 +515,7 @@ struct HomeTabView: View {
                 emptyCarouselCard(
                     icon: "folder.fill",
                     title: "Organize With Folders",
-                    subtitle: "Create a folder above to group transcripts, meetings, and dictations together."
+                    subtitle: "Create a folder above to group transcriptions, live notes, and dictations together."
                 )
             } else {
                 HorizontalDragScrollView(height: 92) {
@@ -684,8 +664,8 @@ struct HomeTabView: View {
             if recentTranscriptions.isEmpty {
                 emptyCarouselCard(
                     icon: "doc.text.magnifyingglass",
-                    title: "No file or system-audio transcriptions yet",
-                    subtitle: "Drop audio or video files anywhere on Home, or use Audio Transcriber in Transcriptions."
+                    title: "No file transcriptions yet",
+                    subtitle: "Drop audio or video files anywhere on Home to transcribe cleanly."
                 )
             } else {
                 HorizontalDragScrollView(height: 158) {
@@ -701,19 +681,19 @@ struct HomeTabView: View {
         }
     }
 
-    // MARK: - Meetings Carousel
+    // MARK: - Live Notes Carousel
 
     private var meetingsCarouselSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionHeader(title: "Meetings", count: recentMeetings.count) {
+            sectionHeader(title: "Live Notes", count: recentMeetings.count) {
                 onSwitchTab(9)
             }
 
             if recentMeetings.isEmpty {
                 emptyCarouselCard(
-                    icon: "video.fill",
-                    title: "No recorded meetings yet",
-                    subtitle: "Click New Meeting above or enable Auto-Detect in the Meetings tab."
+                    icon: "waveform.and.mic",
+                    title: "No Live Notes yet",
+                    subtitle: "Click New Live Note above for Mic + System Audio or System Audio Only."
                 )
             } else {
                 HorizontalDragScrollView(height: 158) {
