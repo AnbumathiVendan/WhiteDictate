@@ -191,8 +191,8 @@ private struct AccessibilityGuideView: View {
                         AudioRecorder.requestPermission { granted in
                             DispatchQueue.main.async {
                                 localState.hasMic = granted
-                                if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                                    NSWorkspace.shared.open(url)
+                                if !granted {
+                                    HotkeyManager.openPrivacyPane("Privacy_Microphone")
                                 }
                             }
                         }
@@ -219,7 +219,7 @@ private struct AccessibilityGuideView: View {
                     )
 
                     if !isAccessibilityGranted {
-                        systemSettingsVisualCard(sectionPath: "Privacy & Security  ›  Accessibility")
+                        systemSettingsVisualCard(sectionPath: "Privacy & Security  ›  Accessibility (or Device Control & Data Access)")
                             .transition(.opacity)
                     }
                 }
@@ -238,9 +238,7 @@ private struct AccessibilityGuideView: View {
                         actionLabel: "Open Settings",
                         onAction: {
                             settingsStore.settings.skippedSystemAudioPrompt = false
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
+                            HotkeyManager.openPrivacyPane("Privacy_ScreenCapture")
                         },
                         onSkip: {
                             withAnimation(.easeOut(duration: 0.16)) {
@@ -455,7 +453,7 @@ private struct AccessibilityGuideView: View {
                         Text("WhiteDictate")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
-                        Text("Add via + or toggle ON")
+                        Text("Toggle ON (or add via + if shown)")
                             .font(.system(size: 10.5))
                             .foregroundStyle(secondaryText)
                     }
@@ -499,7 +497,7 @@ private struct AccessibilityGuideView: View {
 
                 Spacer()
 
-                Text("Click − to remove old, then + to add")
+                Text("Toggle WhiteDictate ON (use − / + if shown to refresh old entries)")
                     .font(.system(size: 10.5))
                     .foregroundStyle(secondaryText)
             }

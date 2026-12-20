@@ -403,7 +403,6 @@ struct WhiteDictateBackupPayload: Codable {
     let activationMode: ActivationMode
     let modelKeepAlivePolicy: ModelKeepAlivePolicy
     let removeFillerWords: Bool
-    let autoPauseMediaWhileDictating: Bool
     let playRecordingSounds: Bool
     let meetingIncludeTimestamps: Bool
     let meetingEnableDiarization: Bool
@@ -446,6 +445,7 @@ struct WhiteDictateBackupPayload: Codable {
     var autoUpdateEnabled: Bool?
     var meetingAutoDetectBlacklist: [String]?
     var meetingHideFromScreenShare: Bool?
+    var voiceIsolationEnabled: Bool?
     var folders: [TranscriptFolder]?
 }
 
@@ -644,7 +644,6 @@ struct AppSettings: Codable {
     var autoUpdateEnabled: Bool
     var voiceSnippets: [VoiceSnippet]
     var appAwareAIFormatting: Bool
-    var autoPauseMediaWhileDictating: Bool
     var transformCleanHotkeyKeyCode: UInt16
     var transformCleanHotkeyModifiers: UInt64
     var transformPromptHotkeyKeyCode: UInt16
@@ -680,6 +679,7 @@ struct AppSettings: Codable {
     var meetingAutoDetectBlacklist: [String]
     var meetingHideFromScreenShare: Bool
     var skippedSystemAudioPrompt: Bool
+    var voiceIsolationEnabled: Bool
 
     enum CodingKeys: String, CodingKey {
         case modelPath, hotkeyKeyCode, hotkeyModifiers, aiHotkeyKeyCode, aiHotkeyModifiers
@@ -690,7 +690,7 @@ struct AppSettings: Codable {
         case aiProvider, aiModelByProvider, aiLocalBaseURL, aiSystemPrompt, aiIncludeCustomWordsInPrompt
         case notetakerFolderPath, notetakerHotkeyKeyCode, notetakerHotkeyModifiers
         case notetakerActivationMode, notetakerHoldThresholdMs, notetakerUseAIFormatting
-        case autoUpdateEnabled, voiceSnippets, appAwareAIFormatting, autoPauseMediaWhileDictating
+        case autoUpdateEnabled, voiceSnippets, appAwareAIFormatting
         case transformCleanHotkeyKeyCode, transformCleanHotkeyModifiers
         case transformPromptHotkeyKeyCode, transformPromptHotkeyModifiers
         case transformCustomHotkeyKeyCode, transformCustomHotkeyModifiers
@@ -704,7 +704,7 @@ struct AppSettings: Codable {
         case meetingIncludeTimestamps, meetingEnableDiarization
         case watchFolderEnabled, watchFolderPath, fileIncludeTimestamps
         case meetingAutoDetectBlacklist, meetingHideFromScreenShare
-        case skippedSystemAudioPrompt
+        case skippedSystemAudioPrompt, voiceIsolationEnabled
     }
 
     init(
@@ -740,7 +740,6 @@ struct AppSettings: Codable {
         autoUpdateEnabled: Bool = true,
         voiceSnippets: [VoiceSnippet] = [],
         appAwareAIFormatting: Bool = true,
-        autoPauseMediaWhileDictating: Bool = true,
         transformCleanHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_1),
         transformCleanHotkeyModifiers: UInt64 = CGEventFlags.maskAlternate.rawValue,
         transformPromptHotkeyKeyCode: UInt16 = UInt16(kVK_ANSI_2),
@@ -775,7 +774,8 @@ struct AppSettings: Codable {
         fileIncludeTimestamps: Bool = true,
         meetingAutoDetectBlacklist: [String] = [],
         meetingHideFromScreenShare: Bool = false,
-        skippedSystemAudioPrompt: Bool = false
+        skippedSystemAudioPrompt: Bool = false,
+        voiceIsolationEnabled: Bool = false
     ) {
         self.modelPath = modelPath
         self.hotkeyKeyCode = hotkeyKeyCode
@@ -809,7 +809,6 @@ struct AppSettings: Codable {
         self.autoUpdateEnabled = autoUpdateEnabled
         self.voiceSnippets = voiceSnippets
         self.appAwareAIFormatting = appAwareAIFormatting
-        self.autoPauseMediaWhileDictating = autoPauseMediaWhileDictating
         self.transformCleanHotkeyKeyCode = transformCleanHotkeyKeyCode
         self.transformCleanHotkeyModifiers = transformCleanHotkeyModifiers
         self.transformPromptHotkeyKeyCode = transformPromptHotkeyKeyCode
@@ -845,6 +844,7 @@ struct AppSettings: Codable {
         self.meetingAutoDetectBlacklist = meetingAutoDetectBlacklist
         self.meetingHideFromScreenShare = meetingHideFromScreenShare
         self.skippedSystemAudioPrompt = skippedSystemAudioPrompt
+        self.voiceIsolationEnabled = voiceIsolationEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -895,7 +895,6 @@ struct AppSettings: Codable {
         autoUpdateEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateEnabled) ?? true
         voiceSnippets = try c.decodeIfPresent([VoiceSnippet].self, forKey: .voiceSnippets) ?? []
         appAwareAIFormatting = try c.decodeIfPresent(Bool.self, forKey: .appAwareAIFormatting) ?? true
-        autoPauseMediaWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .autoPauseMediaWhileDictating) ?? true
         transformCleanHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .transformCleanHotkeyKeyCode) ?? UInt16(kVK_ANSI_1)
         transformCleanHotkeyModifiers = try c.decodeIfPresent(UInt64.self, forKey: .transformCleanHotkeyModifiers) ?? CGEventFlags.maskAlternate.rawValue
         transformPromptHotkeyKeyCode = try c.decodeIfPresent(UInt16.self, forKey: .transformPromptHotkeyKeyCode) ?? UInt16(kVK_ANSI_2)
@@ -937,6 +936,7 @@ struct AppSettings: Codable {
         meetingAutoDetectBlacklist = try c.decodeIfPresent([String].self, forKey: .meetingAutoDetectBlacklist) ?? []
         meetingHideFromScreenShare = try c.decodeIfPresent(Bool.self, forKey: .meetingHideFromScreenShare) ?? false
         skippedSystemAudioPrompt = try c.decodeIfPresent(Bool.self, forKey: .skippedSystemAudioPrompt) ?? false
+        voiceIsolationEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceIsolationEnabled) ?? false
 
         if let savedAIKey = try c.decodeIfPresent(UInt16.self, forKey: .aiHotkeyKeyCode),
            let savedAIMods = try c.decodeIfPresent(UInt64.self, forKey: .aiHotkeyModifiers) {
@@ -1271,7 +1271,6 @@ final class SettingsStore: ObservableObject {
             activationMode: s.activationMode,
             modelKeepAlivePolicy: s.modelKeepAlivePolicy,
             removeFillerWords: s.removeFillerWords,
-            autoPauseMediaWhileDictating: s.autoPauseMediaWhileDictating,
             playRecordingSounds: s.playRecordingSounds,
             meetingIncludeTimestamps: s.meetingIncludeTimestamps,
             meetingEnableDiarization: s.meetingEnableDiarization,
@@ -1313,6 +1312,7 @@ final class SettingsStore: ObservableObject {
         payload.autoUpdateEnabled = s.autoUpdateEnabled
         payload.meetingAutoDetectBlacklist = s.meetingAutoDetectBlacklist
         payload.meetingHideFromScreenShare = s.meetingHideFromScreenShare
+        payload.voiceIsolationEnabled = s.voiceIsolationEnabled
         payload.folders = folders
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -1342,7 +1342,6 @@ final class SettingsStore: ObservableObject {
         s.activationMode = backup.activationMode
         s.modelKeepAlivePolicy = backup.modelKeepAlivePolicy
         s.removeFillerWords = backup.removeFillerWords
-        s.autoPauseMediaWhileDictating = backup.autoPauseMediaWhileDictating
         s.playRecordingSounds = backup.playRecordingSounds
         s.meetingIncludeTimestamps = backup.meetingIncludeTimestamps
         s.meetingEnableDiarization = backup.meetingEnableDiarization
@@ -1384,6 +1383,7 @@ final class SettingsStore: ObservableObject {
         if let v = backup.autoUpdateEnabled { s.autoUpdateEnabled = v }
         if let v = backup.meetingAutoDetectBlacklist { s.meetingAutoDetectBlacklist = v }
         if let v = backup.meetingHideFromScreenShare { s.meetingHideFromScreenShare = v }
+        if let v = backup.voiceIsolationEnabled { s.voiceIsolationEnabled = v }
         settings = s
 
         if let importedFolders = backup.folders, !importedFolders.isEmpty {

@@ -152,10 +152,25 @@ final class HotkeyManager: ObservableObject {
         refreshTrustStatus()
     }
 
+    static func openPrivacyPane(_ anchor: String) {
+        let modernURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")
+        let legacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
+        if let modernURL, NSWorkspace.shared.open(modernURL) {
+            return
+        }
+        if let legacyURL {
+            NSWorkspace.shared.open(legacyURL)
+        }
+    }
+
     func openSystemAccessibilitySettings() {
         let trusted = AXIsProcessTrusted()
-        if !trusted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+        if !trusted {
+            // Register WhiteDictate in macOS Privacy & Security -> Accessibility automatically
+            // (needed on macOS versions where manual '+' is unavailable).
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(opts)
+            Self.openPrivacyPane("Privacy_Accessibility")
         }
         refreshTrustStatus()
     }

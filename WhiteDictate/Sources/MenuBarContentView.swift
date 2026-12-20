@@ -1055,8 +1055,10 @@ struct MenuBarContentView: View {
                     Spacer()
                     Button("Grant") {
                         AudioRecorder.requestPermission { granted in
-                            if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                                NSWorkspace.shared.open(url)
+                            if !granted {
+                                DispatchQueue.main.async {
+                                    HotkeyManager.openPrivacyPane("Privacy_Microphone")
+                                }
                             }
                         }
                     }

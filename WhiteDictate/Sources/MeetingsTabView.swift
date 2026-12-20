@@ -158,9 +158,7 @@ struct MeetingsTabView: View {
                             .foregroundStyle(palette.secondaryText)
                         Spacer()
                         Button("Open Settings") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
+                            HotkeyManager.openPrivacyPane("Privacy_ScreenCapture")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)

@@ -545,9 +545,9 @@ struct SettingSearchItem: Identifiable {
         SettingSearchItem(id: "dictation_language", title: "Dictation Language", subtitle: "Auto-Detect or select language for multilingual models", tab: 0, tabName: "General", icon: "globe", keywords: "language multilingual auto english spanish french german hindi tamil chinese japanese"),
         SettingSearchItem(id: "translation_language", title: "Voice Translation Output", subtitle: "Speak in one language and automatically output English or another target language", tab: 0, tabName: "General", icon: "character.bubble", keywords: "translate translation output english spanish hindi tamil french german"),
         SettingSearchItem(id: "microphone", title: "Microphone Input Device", subtitle: "Choose System Default or an external mic", tab: 0, tabName: "General", icon: "mic", keywords: "microphone input audio device default"),
+        SettingSearchItem(id: "voice_isolation", title: "Voice Isolation", subtitle: "Filter constant background noise (fans, AC, hiss) before transcription", tab: 0, tabName: "General", icon: "waveform.badge.minus", keywords: "voice isolation noise suppression background denoise fan ac hiss filter clean audio"),
         SettingSearchItem(id: "delivery_mode", title: "After Dictation Delivery Mode", subtitle: "Paste Only (Keep Clipboard), Copy Only, or Paste & Copy", tab: 0, tabName: "General", icon: "doc.on.doc", keywords: "paste clipboard copy preserve delivery output"),
         SettingSearchItem(id: "fillers", title: "Remove Filler Words", subtitle: "Strip um, uh, er automatically", tab: 0, tabName: "General", icon: "text.badge.minus", keywords: "filler um uh remove cleanup"),
-        SettingSearchItem(id: "mute_audio", title: "Mute System Audio While Dictating", subtitle: "Silence playback during recording and unmute after", tab: 0, tabName: "General", icon: "speaker.slash", keywords: "mute silence media playback audio music"),
         SettingSearchItem(id: "sound_cues", title: "Recording Sound Cues", subtitle: "Play subtle chimes on start and stop", tab: 0, tabName: "General", icon: "bell", keywords: "sound chime tink pop cue"),
         SettingSearchItem(id: "launch_login", title: "Launch at Login", subtitle: "Start WhiteDictate automatically on sign-in", tab: 0, tabName: "General", icon: "power", keywords: "startup login autostart launch"),
         SettingSearchItem(id: "recordings_storage", title: "WAV Recordings & Audio Clips", subtitle: "Save audio clips for playback and open folder", tab: 0, tabName: "General", icon: "waveform.path", keywords: "wav recordings clear delete folder"),
@@ -2163,6 +2163,16 @@ struct SettingsWindowView: View {
                         }
                         .padding(4)
                         .settingAnchor("microphone", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
+
+                        Divider().opacity(0.35)
+
+                        switchRow(
+                            title: "Voice Isolation",
+                            subtitle: "Filters constant background noise (fans, AC, hiss) from your microphone before decoding.",
+                            isOn: $settingsStore.settings.voiceIsolationEnabled
+                        )
+                        .padding(4)
+                        .settingAnchor("voice_isolation", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
                     }
                 }
 
@@ -2207,16 +2217,6 @@ struct SettingsWindowView: View {
                         )
                         .padding(4)
                         .settingAnchor("fillers", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
-
-                        Divider().opacity(0.35)
-
-                        switchRow(
-                            title: "Mute System Audio While Dictating",
-                            subtitle: "Silences playback while recording and unmutes immediately after.",
-                            isOn: $settingsStore.settings.autoPauseMediaWhileDictating
-                        )
-                        .padding(4)
-                        .settingAnchor("mute_audio", highlightedID: localState.highlightedAnchor, accent: accentBlue, cornerRadius: 9)
 
                         Divider().opacity(0.35)
 

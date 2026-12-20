@@ -38,6 +38,11 @@ final class UpdateManager: NSObject, ObservableObject {
     private static let pendingWhatsNewURLKey = "WhiteDictatePendingWhatsNewURL"
 
     private static let builtInChangelog: [String: String] = [
+        "2.5.0": """
+        • Voice Isolation (General): added real-time speech enhancement with high/low-pass filtering, spectral noise suppression, pause gating, vocal presence boost, and adaptive gain to cut constant fan/AC background noise while keeping your voice clear
+        • macOS 27.3+ Accessibility & Privacy Settings Fix: automatically registers WhiteDictate in Accessibility via AXIsProcessTrustedWithOptions (no manual '+' button needed) and uses Apple's native Privacy & Security Settings extension URLs with legacy fallback
+        • Untouched System Volume: removed the automatic system mute/volume feature so dictating with built-in mics or Bluetooth headsets never alters or locks your Mac's audio volume
+        """,
         "2.2.0": """
         • Unified Live Notes Tab: merged Meetings & System Audio Transcriber into Live Notes with independent Mic/System toggles, running-app picker with real app icons, background transcription, auto-open Transcript Reader on Stop, and clean red LIVE pill
         • Separated Workspaces & Clean History: dedicated Dictations, Transcriptions, Notetaker, and Live Notes tabs with synchronized bidirectional History deletion and multi-select delete in Notetaker

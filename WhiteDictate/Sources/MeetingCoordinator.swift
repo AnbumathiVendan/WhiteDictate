@@ -344,6 +344,7 @@ final class MeetingCoordinator: ObservableObject {
             try recorder.start(
                 deviceUID: s.selectedInputDeviceUID,
                 includeMicrophone: needsMic,
+                micVoiceIsolation: s.voiceIsolationEnabled,
                 includeSystemAudio: captureSys,
                 targetApplicationBundleID: targetApplicationBundleID,
                 onChunk: { _ in },

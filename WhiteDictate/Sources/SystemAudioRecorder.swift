@@ -75,6 +75,7 @@ final class SystemAudioRecorder: NSObject, @unchecked Sendable {
     func start(
         deviceUID: String?,
         includeMicrophone: Bool = true,
+        micVoiceIsolation: Bool = false,
         includeSystemAudio: Bool,
         targetApplicationBundleID: String? = nil,
         onChunk: @escaping ([Float]) -> Void,
@@ -96,6 +97,7 @@ final class SystemAudioRecorder: NSObject, @unchecked Sendable {
         if includeMicrophone {
             try micRecorder.start(
                 deviceUID: deviceUID,
+                voiceIsolation: micVoiceIsolation,
                 onSamples: { [weak self] micChunk in
                     self?.handleMicChunk(micChunk)
                 },

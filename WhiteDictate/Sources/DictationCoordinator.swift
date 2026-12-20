@@ -140,7 +140,6 @@ final class DictationCoordinator: ObservableObject {
 
     private let inferenceQueue = DispatchQueue(label: "com.anbu.whitedictate.inference", qos: .userInitiated)
     private let streamState = StreamSharedState()
-    private let mediaPauser = MediaPlaybackPauser()
     private var activeAppContextHint: String?
     private var activeFocusedTextContext: FocusedTextContext?
     private var activeTargetApp: NSRunningApplication?
@@ -428,19 +427,8 @@ final class DictationCoordinator: ObservableObject {
         streamState.reset()
         cancelModelUnloadTimer()
 
-        let soundCueEnabled = settings.playRecordingSounds && (MediaPlaybackPauser.appleScriptIsMuted() != true)
-        if soundCueEnabled {
+        if settings.playRecordingSounds {
             SoundCuePlayer.playStart()
-        }
-        if settings.autoPauseMediaWhileDictating {
-            if soundCueEnabled {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { [weak self] in
-                    guard let self, self.state == .recording else { return }
-                    self.mediaPauser.silenceIfNeeded(enabled: true)
-                }
-            } else {
-                mediaPauser.silenceIfNeeded(enabled: true)
-            }
         }
 
         overlayController.setKeyWindowEnabled(false)
@@ -466,6 +454,7 @@ final class DictationCoordinator: ObservableObject {
         do {
             try audioRecorder.start(
                 deviceUID: settings.selectedInputDeviceUID,
+                voiceIsolation: settings.voiceIsolationEnabled,
                 onSamples: { samples in
                     shared.appendPCM(samples)
                 },
@@ -478,7 +467,6 @@ final class DictationCoordinator: ObservableObject {
             )
         } catch {
             stopElapsedTimer()
-            mediaPauser.restoreIfSilenced()
             hotkeyManager.resetToIdle()
             state = .idle
             showTransientError(error.localizedDescription)
@@ -522,12 +510,11 @@ final class DictationCoordinator: ObservableObject {
         stopElapsedTimer()
         state = .finalizing
         hotkeyManager.resetToIdle()
-        mediaPauser.restoreIfSilenced()
-        if settingsStore.settings.playRecordingSounds && (MediaPlaybackPauser.appleScriptIsMuted() != true) {
+        let recordedSamples = audioRecorder.stopAndCollect()
+        if settingsStore.settings.playRecordingSounds {
             SoundCuePlayer.playStop()
         }
 
-        let recordedSamples = audioRecorder.stopAndCollect()
         overlayViewModel.isFinalizing = true
         pendingRecordedSamples = recordedSamples
         streamState.requestStop()
@@ -552,11 +539,10 @@ final class DictationCoordinator: ObservableObject {
         guard state != .idle else { return }
         stopElapsedTimer()
         hotkeyManager.resetToIdle()
-        mediaPauser.restoreIfSilenced()
-        if settingsStore.settings.playRecordingSounds && (MediaPlaybackPauser.appleScriptIsMuted() != true) {
+        audioRecorder.stopAndDiscard()
+        if settingsStore.settings.playRecordingSounds {
             SoundCuePlayer.playStop()
         }
-        audioRecorder.stopAndDiscard()
         streamState.requestCancel()
 
         pendingRecordedSamples = []
@@ -696,10 +682,6 @@ final class DictationCoordinator: ObservableObject {
         overlayController.hide()
     }
 
-    func restoreAudioIfNeeded() {
-        mediaPauser.restoreIfSilenced()
-    }
-
     func unloadCachedModelNow() {
         cancelModelUnloadTimer()
         wd_unload_cached_model()
@@ -774,7 +756,6 @@ final class DictationCoordinator: ObservableObject {
                 self.isModelCachedInMemory = loaded
                 if !shared.isCancelled() {
                     self.audioRecorder.stopAndDiscard()
-                    self.mediaPauser.restoreIfSilenced()
                     self.hotkeyManager.resetToIdle()
                     self.state = .idle
                     self.showTransientError(errMsg.isEmpty ? "Failed to load model" : errMsg)
@@ -917,7 +898,6 @@ final class DictationCoordinator: ObservableObject {
                 guard let self else { return }
                 if !shared.isCancelled() {
                     self.audioRecorder.stopAndDiscard()
-                    self.mediaPauser.restoreIfSilenced()
                     self.hotkeyManager.resetToIdle()
                     self.state = .idle
                     self.showTransientError(errMsg)

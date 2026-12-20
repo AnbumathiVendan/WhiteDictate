@@ -218,7 +218,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        coordinator?.restoreAudioIfNeeded()
         coordinator?.unloadCachedModelNow()
     }
 

@@ -1156,9 +1156,7 @@ struct WelcomeExperienceView: View {
                             .foregroundStyle(Color(red: 0.16, green: 0.76, blue: 0.44))
                     } else {
                         Button("Open Settings") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
+                            HotkeyManager.openPrivacyPane("Privacy_ScreenCapture")
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(buttonAccent)
@@ -1348,8 +1346,8 @@ struct WelcomeExperienceView: View {
             ) {
                 AudioRecorder.requestPermission { granted in
                     localState.hasMicPermission = granted
-                    if !granted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                        NSWorkspace.shared.open(url)
+                    if !granted {
+                        HotkeyManager.openPrivacyPane("Privacy_Microphone")
                     }
                 }
             }
@@ -1375,9 +1373,7 @@ struct WelcomeExperienceView: View {
                 badgeColor: Color(red: 0.09, green: 0.72, blue: 0.48),
                 spacious: spacious
             ) {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                    NSWorkspace.shared.open(url)
-                }
+                HotkeyManager.openPrivacyPane("Privacy_ScreenCapture")
             }
 
             if !isStep6Complete {

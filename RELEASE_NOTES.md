@@ -1,6 +1,5 @@
-### What's New in WhiteDictate v2.2.0
+### What's New in WhiteDictate v2.5.0
 
-- **Unified Live Notes Tab**: Merged Meetings & System Audio Transcriber into **Live Notes** with independent Mic & System Audio checkboxes, running-app source dropdown with real app icons, continuous background transcription even when unfocused, a compact **LIVE** window, and auto-opening the finished recording in the Transcript Reader.
-- **Separated Tabs & Synced History**: Clean separation across **Dictations**, **Transcriptions**, **Notetaker**, and **Live Notes**, bidirectional deletion between History and source tabs, clean History titles, and multi-select delete in Notetaker.
-- **Exact Word-Level Audio Sync & Click-to-Seek**: Uses native Parakeet word timestamps, natural sentence/pause segmentation, and precise `AVPlayer` timing so word highlighting stays locked across long recordings and clicking any word seeks straight to that moment.
-- **Audio, Browser Paste & UI Polish**: `AVCaptureSession` mic capture fix, adaptive noise-floor waveforms, reliable pasting in browsers like YouTube search, a unified top-left Permissions Checklist with visual guidance, dark-mode contrast fixes, and a clean monochrome Welcome walkthrough with colored logos and buttons.
+- **Voice Isolation (General)**: Added an optional **Voice Isolation** toggle in **General** using local DSP filtering, spectral noise suppression, pause gating, vocal presence shaping, and adaptive speech gain to reduce steady fan/AC background noise while keeping speech clear for decoding.
+- **macOS 27.3+ Accessibility & Privacy Settings Fix**: Calls `AXIsProcessTrustedWithOptions` so macOS registers **WhiteDictate** in Accessibility automatically (even on macOS builds without `+` / `-` buttons), and opens `com.apple.settings.PrivacySecurity.extension` Privacy panes directly with legacy fallback across Accessibility, Microphone, and System Audio prompts.
+- **Untouched System Volume**: Removed automatic system muting during dictation so built-in speakers and Bluetooth headsets keep your exact audio volume intact.

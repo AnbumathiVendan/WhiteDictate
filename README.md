@@ -4,7 +4,7 @@ Fast, private, on-device macOS voice dictation powered by **local speech models*
 
 - **Download & Website:** <https://anbumathivendan.github.io/WhiteDictate/>
 - **Releases:** <https://github.com/AnbumathiVendan/WhiteDictate/releases>
-- **Latest Release:** `v2.2.0` (Apple Silicon macOS 15.0+)
+- **Latest Release:** `v2.5.0` (Apple Silicon macOS 15.0+)
 
 ---
 
@@ -17,7 +17,7 @@ Fast, private, on-device macOS voice dictation powered by **local speech models*
 - **Dictionary, Voice Snippets & Auto-Learning**: Define custom spellings/names and voice shortcut expansions, plus optional automatic detection when you manually correct a word after dictating. Password fields (`AXSecureTextField`) are always excluded.
 - **Selected-Text Formatting (`⌥1` / `⌥2` / `⌥3`) & Custom Styles**: Highlight text anywhere to clean grammar and remove repetition (`⌥1`), turn rough notes into a structured prompt (`⌥2`), or apply your active Custom Style (`⌥3`).
 - **Editable Markdown Notetaker (`⌥N`)**: Capture voice notes with a live floating Markdown preview you can edit right inside the popup before saving (`⌘⏎`) or safely discarding (`⌘⌫`), synced directly to your local `.md` notes folder.
-- **Menu Bar Quick Controls & Audio Silence**: Quickly switch Models, AI Provider, Microphone, Popup Style, Spoken Language, and Translation from the menu bar popup, while automatically muting Mac audio during dictation and unmuting afterward.
+- **Menu Bar Quick Controls**: Quickly switch Models, AI Provider, Microphone, Popup Style, Spoken Language, and Translation from the menu bar popup.
 - **History, WPM & Time Saved, Backups & Global Search**: Transcribe `.wav`, `.m4a`, `.mp3`, or `.mov` files offline, track **WPM** and **Time Saved** stats, jump directly to any preference with sidebar search, and export/import `.json` backups of Dictionary, Styles, Profiles, and settings (API keys are never exported).
 - **In-App GitHub Updater**: Checks GitHub Releases automatically or on demand, verifies `.zip.sha256` checksums and bundle ID before replacing the app, and shows a post-update **What's New** changelog.
 
@@ -36,7 +36,7 @@ xattr -cr /Applications/WhiteDictate.app
 
 ### Option 2: Direct Download (`.dmg`)
 
-1. Download the latest `WhiteDictate-2.2.0-macOS-arm64.dmg` from the [website](https://anbumathivendan.github.io/WhiteDictate/) or [GitHub Releases](https://github.com/AnbumathiVendan/WhiteDictate/releases).
+1. Download the latest `WhiteDictate-2.5.0-macOS-arm64.dmg` from the [website](https://anbumathivendan.github.io/WhiteDictate/) or [GitHub Releases](https://github.com/AnbumathiVendan/WhiteDictate/releases).
 2. Drag **WhiteDictate.app** into **Applications**.
 3. Because public builds are ad-hoc signed without a paid Apple Developer certificate, on first launch either:
    - Right-click `WhiteDictate.app` → **Open**, or run:

@@ -24,6 +24,9 @@ final class AudioRecorder {
     private var smoothedBars = [CGFloat](repeating: 0.12, count: 9)
     private var ambientFloorRMS: Float = 0.045
     private var isRunning = false
+    private var voiceIsolationActive = false
+    private let voiceIsolator = VoiceIsolationProcessor(sampleRate: 16_000)
+    private var activeSamplesCallback: (([Float]) -> Void)?
 
     static func hasPermission() -> Bool {
         AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -44,6 +47,7 @@ final class AudioRecorder {
 
     func start(
         deviceUID: String?,
+        voiceIsolation: Bool = false,
         onSamples: @escaping ([Float]) -> Void,
         onWaveform: @escaping ([CGFloat]) -> Void
     ) throws {
@@ -103,6 +107,9 @@ final class AudioRecorder {
         capturedSamples.removeAll(keepingCapacity: true)
         smoothedBars = [CGFloat](repeating: 0.12, count: 9)
         ambientFloorRMS = 0.045
+        voiceIsolationActive = voiceIsolation
+        voiceIsolator.reset()
+        activeSamplesCallback = onSamples
         isRunning = true
         lock.unlock()
 
@@ -121,10 +128,43 @@ final class AudioRecorder {
     }
 
     func stopAndCollect() -> [Float] {
+        if let activeSession = session {
+            activeSession.stopRunning()
+            session = nil
+        }
+        captureDelegate?.onBuffer = nil
+        captureDelegate = nil
+        captureQueue.sync {}
+
         lock.lock()
+        let wasRunning = isRunning
         isRunning = false
+        let useIsolation = voiceIsolationActive
+        let tail: [Float] = (wasRunning && useIsolation) ? voiceIsolator.flush() : []
+        if !tail.isEmpty {
+            capturedSamples.append(contentsOf: tail)
+        }
+        let samplesCb = activeSamplesCallback
+        activeSamplesCallback = nil
         let collected = capturedSamples
         capturedSamples.removeAll()
+        voiceIsolationActive = false
+        voiceIsolator.reset()
+        lock.unlock()
+
+        if wasRunning && !tail.isEmpty {
+            samplesCb?(tail)
+        }
+        return collected
+    }
+
+    func stopAndDiscard() {
+        lock.lock()
+        isRunning = false
+        activeSamplesCallback = nil
+        capturedSamples.removeAll()
+        voiceIsolationActive = false
+        voiceIsolator.reset()
         lock.unlock()
 
         if let activeSession = session {
@@ -133,11 +173,6 @@ final class AudioRecorder {
         }
         captureDelegate?.onBuffer = nil
         captureDelegate = nil
-        return collected
-    }
-
-    func stopAndDiscard() {
-        _ = stopAndCollect()
     }
 
     private func processCapturedSampleBuffer(
@@ -179,14 +214,25 @@ final class AudioRecorder {
 
         lock.lock()
         let stillRunning = isRunning
-        if stillRunning {
-            capturedSamples.append(contentsOf: chunk)
+        guard stillRunning else {
+            lock.unlock()
+            return
         }
-        let bars = computeBarsLocked(from: chunk)
+        let outputChunk: [Float]
+        if voiceIsolationActive {
+            outputChunk = voiceIsolator.process(chunk)
+            if outputChunk.isEmpty {
+                lock.unlock()
+                return
+            }
+        } else {
+            outputChunk = chunk
+        }
+        capturedSamples.append(contentsOf: outputChunk)
+        let bars = computeBarsLocked(from: outputChunk)
         lock.unlock()
 
-        guard stillRunning else { return }
-        onSamples(chunk)
+        onSamples(outputChunk)
         onWaveform(bars)
     }
 
