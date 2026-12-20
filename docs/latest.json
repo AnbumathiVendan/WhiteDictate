@@ -5,9 +5,9 @@
   "html_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/tag/v2.5.0",
   "dmg_name": "WhiteDictate-2.5.0-macOS-arm64.dmg",
   "dmg_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.5.0/WhiteDictate-2.5.0-macOS-arm64.dmg",
-  "dmg_size": 9215243,
+  "dmg_size": 9372686,
   "zip_name": "WhiteDictate-2.5.0-macOS-arm64.zip",
   "zip_url": "https://github.com/AnbumathiVendan/WhiteDictate/releases/download/v2.5.0/WhiteDictate-2.5.0-macOS-arm64.zip",
-  "zip_size": 7839524,
+  "zip_size": 7973831,
   "body": "### What's New in WhiteDictate v2.5.0\n\n- **Voice Isolation (General)**: Added an optional **Voice Isolation** toggle in **General** using local DSP filtering, spectral noise suppression, pause gating, vocal presence shaping, and adaptive speech gain to reduce steady fan/AC background noise while keeping speech clear for decoding.\n- **macOS 27.3+ Accessibility & Privacy Settings Fix**: Calls `AXIsProcessTrustedWithOptions` so macOS registers **WhiteDictate** in Accessibility automatically (even on macOS builds without `+` / `-` buttons), and opens `com.apple.settings.PrivacySecurity.extension` Privacy panes directly with legacy fallback across Accessibility, Microphone, and System Audio prompts.\n- **Untouched System Volume**: Removed automatic system muting during dictation so built-in speakers and Bluetooth headsets keep your exact audio volume intact."
 }
